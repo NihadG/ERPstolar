@@ -7,8 +7,9 @@
 //   tekst / glas        → dnevnik (assistant_entries) → mozak → odgovor
 //   proslijeđena poruka isto, ali uz „od koga i kad" (radnikov izvještaj)
 //   dugme               odgovor na pitanje, ↩️ Poništi, ✅ Urađeno, ⏰ odgodi,
-//                       prijedlog dana (dp:), rupa iz jutarnjeg pregleda (gap:),
-//                       provjera materijala (mc:), narudžba stigla (ordrcv:)
+//                       prijedlog dana (dp:), rupa u upisu rada (gap:),
+//                       provjera materijala (mc:), narudžba stigla (ordrcv:),
+//                       pregled iz jutarnje poruke (jp:)
 //   /prijedlog          prijedlog rada za danas na zahtjev
 //
 // Nepovezan Telegram korisnik ne dobija ništa osim uputstva za povezivanje.
@@ -36,6 +37,8 @@ import { consumeSlotText, handleSlotButton } from './slotRun';
 import { shortDate } from './dayProposalText';
 import { isIsoDate } from '@/lib/voice/dates';
 import { buildOpenMemory, buildTodayDigest } from './digest';
+import { morningView } from './morning';
+import { MORNING_VIEWS, isMorningView } from './morningText';
 import { snoozeUntil } from './reminders';
 import { chatCardButtons, chatCardText } from './chatMessage';
 import {
@@ -71,7 +74,7 @@ const HELP =
     '• „Sve za Čorluku osim vrata je gotovo" → procesi (dan zadnjeg rada iz Knjige rada)\n' +
     '• „Dokle je kuhinja Čorluka?" → stanje naloga\n' +
     '• „Pošalji mi PDF zadnje narudžbe za Begovića"\n\n' +
-    'Radnim danom u 16:30 stiže prijedlog rada za taj dan — potvrdiš ga jednim klikom.\n\n' +
+    'Svako jutro u 7 stiže kratka poruka s dugmadima: zadaci i napomene, neodgovoreni mailovi, narudžbe — otvoriš ono što hoćeš.\n\n' +
     'Nešto nije bilo dobro? Odgovori (reply) na moju poruku sa „loše: …" — bilježi se za reviziju bota.\n\n' +
     'Komande: /danas · /otvoreno · /prijedlog · /posta · /lose · /pomoc';
 
@@ -435,6 +438,19 @@ async function handleCallback(inc: CallbackIncoming, link: AssistantLink): Promi
         await answerCallbackQuery(inc.callbackId);
         const msg = await createProposalMessage(link, arg, today);
         await sendMessage(inc.chatId, msg?.text || `Za ${shortDate(arg)} nema prijedloga — nijedan radnik nema raniji upis. Izdiktiraj taj dan porukom.`, msg?.buttons);
+        return;
+    }
+
+    // Jutarnja poruka: dodir otvara jedan pregled kao novu poruku (stanje sada, bez modela);
+    // dugmad jutarnje poruke ostaju, pa se može otvoriti i drugi.
+    if (kind === 'jp') {
+        await answerCallbackQuery(inc.callbackId);
+        if (!isMorningView(arg)) return;
+        const now = new Date();
+        for (const v of await morningView(link, arg, now, tz)) {
+            await sendMessage(inc.chatId, v.text, v.buttons);
+            await noteBotMessage(inc.chatId, `jutarnji pregled · ${MORNING_VIEWS[arg]}`, v.text, now);
+        }
         return;
     }
 

@@ -1,7 +1,9 @@
 // ════════════════════════════════════════════════════════════════════
-// SAT ASISTENTA — dospjeli podsjetnici, jutarnji pregled (s rupama u
-// upisu rada), termini 10:30 i 14:30 (lib/assistant/slotRun.ts), kapije
-// materijala i pošta. Poslije 15:00 bot sam šalje samo zadane podsjetnike.
+// SAT ASISTENTA — dospjeli podsjetnici, jutarnja poruka s dugmadima
+// (lib/assistant/morning.ts), kapije materijala i pošta. Termini 10:30 i
+// 14:30 se više ne šalju (01.12.2026); njihov prozor ostaje samo za
+// obavijesti pošte i materijala. Poslije 15:00 bot sam šalje samo zadane
+// podsjetnike.
 //
 // Poziva ga Cloudflare Worker svake minute (tools/cloudflare-cron) s
 // `Authorization: Bearer <CRON_SECRET>`. Isti oblik zaglavlja šalje i
@@ -12,8 +14,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { assistantTimezone, toZoned } from '@/lib/assistant/datetime';
-import { sendDueReminders, sendMorningDigests } from '@/lib/assistant/reminders';
-import { sendSlots } from '@/lib/assistant/slotRun';
+import { sendDueReminders } from '@/lib/assistant/reminders';
+import { sendMorningMessages } from '@/lib/assistant/morning';
 import { inNoticeWindow } from '@/lib/assistant/slots';
 import { sendMaterialAlerts } from '@/lib/assistant/materialAlerts';
 import { checkBounces } from '@/lib/server/emailDrafts';
@@ -40,10 +42,9 @@ async function tick(req: Request) {
         const now = new Date();
         const tz = assistantTimezone();
         const reminders = await sendDueReminders(now, tz);
-        const digests = await sendMorningDigests(now, tz);
-        // Termini 10:30 i 14:30: jedna poruka-spisak (narudžbe, obilazak, upis dana). Večernji prijedlog je ukinut.
-        const slots = await sendSlots(now, tz).catch(e => { console.error('[tick] termini:', e); return 0; });
-        // Sve što bot javlja sam (materijal, pošta) ide samo u prvih 15 min termina — bez zvonjenja tokom dana.
+        // Jutro: jedna kratka poruka s dugmadima, sadržaj tek na dodir. Termini 10:30 / 14:30 i večernji prijedlog su ukinuti.
+        const digests = await sendMorningMessages(now, tz).catch(e => { console.error('[tick] jutarnja poruka:', e); return 0; });
+        // Sve što bot javlja sam (materijal, pošta) ide samo u prvih 15 min 10:30 i 14:30 — bez zvonjenja tokom dana.
         const local = toZoned(now, tz);
         const notices = inNoticeWindow(local.hour * 60 + local.minute);
         const materials = notices
@@ -66,7 +67,7 @@ async function tick(req: Request) {
         const mailDigests = notices && now.getUTCMinutes() % 10 === 4
             ? await sendMailDigests(now, tz).catch(e => { console.error('[tick] sažetak pošte:', e); return 0; })
             : 0;
-        return NextResponse.json({ ok: true, ...reminders, digests, slots, materials, bounces, mail, mailNotices, followUps, mailDigests, at: now.toISOString() });
+        return NextResponse.json({ ok: true, ...reminders, digests, materials, bounces, mail, mailNotices, followUps, mailDigests, at: now.toISOString() });
     } catch (e) {
         return errorResponse(e);
     }

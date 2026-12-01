@@ -7,10 +7,16 @@
 // ════════════════════════════════════════════════════════════════════
 
 import type { ButtonRows } from '@/lib/telegram/api';
-import { rowLabel, stateNote, type AlertKind, type GateRow } from '@/lib/materialGates';
+import { rowLabel, stateNote, type AlertKind, type GateRow, type MaterialState } from '@/lib/materialGates';
 
 /** Najviše redova s dugmetom u jednoj poruci (ostalo je u ERP-u). */
 export const MAX_ROWS = 14;
+
+/** Znak stanja materijala — isti u kapijama za model i u pregledu narudžbi. */
+export const STATE_ICON: Record<MaterialState, string> = { here: '✔', ordered: '🚚', partial: '◐', stock: '📦', missing: '✖' };
+
+/** Faza na redu i njen materijal koji nije u radioni (pregled narudžbi). */
+export interface SoonGate { label: string; process: string; rows: { name: string; state: MaterialState }[] }
 
 export interface CheckView {
     id: string;

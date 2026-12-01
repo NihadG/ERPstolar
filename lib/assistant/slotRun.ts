@@ -1,6 +1,10 @@
 // ════════════════════════════════════════════════════════════════════
 // TERMINI (10:30 i 14:30) — podaci, slanje i upisi (Admin SDK)
 //
+// UKINUTO 01.12.2026: sat više ne zove sendSlots (korisnik: manje poruka;
+// jutro je lib/assistant/morning.ts). Ostaje da dugmad već poslanih
+// termina rade; cijeli modul se može obrisati kad to više ne treba.
+//
 // assistant_slots/{id}: stanje jedne poruke-spiska (lib/assistant/slots.ts).
 // Dugme `sl:<id>:<radnja>` mijenja stanje i ISTU poruku; upisi idu kroz
 // postojeće puteve (createQuickOrder, setProgress, bookDayAsProposed) i svaki

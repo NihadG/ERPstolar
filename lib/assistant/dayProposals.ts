@@ -195,8 +195,8 @@ export function idleCrews(idle: NonNullable<DayProposal['idle']>): IdleCrew[] {
     return Array.from(by.values()).sort((a, b) => b.workerIds.length - a.workerIds.length).slice(0, MAX_CREWS);
 }
 
-/** Rupe za jutarnji pregled; null kad ih nema. */
-export async function gapsForDigest(orgId: string, today: string): Promise<ProposalReply | null> {
+/** Rupe u upisu rada (dugme jutarnje poruke); null kad ih nema. */
+export async function gapsForDigest(orgId: string, today: string): Promise<ReturnType<typeof gapsNote>> {
     const [workers, logs, attendance] = await Promise.all([
         getActiveWorkers(orgId),
         getWorkLogsInRange(orgId, addDays(today, -30), addDays(today, -1)),

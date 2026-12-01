@@ -8,13 +8,14 @@
 //                       spremno a nije preuzeto / gradilište
 //   handleFollowButton  mf:<messageId>:d (riješeno) | s (sutra) | x (ne podsjećaj)
 //   openMailFor         /posta — sve otvoreno s dugmadima
+//   unansweredMailFor   dugme „✉️ Neodgovoreni mailovi" jutarnje poruke
 // ════════════════════════════════════════════════════════════════════
 
 import { adminDb } from './firebaseAdmin';
 import { updateEmailAccount, type EmailAccount } from './gmail';
 import { receiveOrderItems } from './orderWrites';
 import { inboxRef } from './mailSync';
-import { digestText, followMessage, nextFollowAt, openList } from '@/lib/email/followUp';
+import { digestText, followMessage, nextFollowAt, openList, unansweredList } from '@/lib/email/followUp';
 import { toZoned } from '@/lib/assistant/datetime';
 import { getLinkByUid, noteBotMessage } from '@/lib/assistant/store';
 import { answerCallbackQuery, editMessageText, sendMessage, type ButtonRows } from '@/lib/telegram/api';
@@ -98,10 +99,24 @@ export async function sendMailDigests(now: Date, tz: string): Promise<number> {
     return sent;
 }
 
+async function inboxOf(uid: string, orgId: string): Promise<MailInboxItem[]> {
+    const snap = await adminDb().collection(COLLECTIONS.MAIL_INBOX).where('Owner_UID', '==', uid).get();
+    return snap.docs.map(d => d.data() as MailInboxItem).filter(i => i.Organization_ID === orgId);
+}
+
 /** /posta: otvoreno u pošti s dugmetom po stavci. */
 export async function openMailFor(uid: string, orgId: string, now = new Date()): Promise<{ text: string; buttons: ButtonRows }> {
-    const snap = await adminDb().collection(COLLECTIONS.MAIL_INBOX).where('Owner_UID', '==', uid).get();
-    return openList(snap.docs.map(d => d.data() as MailInboxItem).filter(i => i.Organization_ID === orgId), now);
+    return openList(await inboxOf(uid, orgId), now);
+}
+
+/** Dugme „✉️ Neodgovoreni mailovi" jutarnje poruke: samo ono što čeka tvoj odgovor. */
+export async function unansweredMailFor(uid: string, orgId: string, now = new Date()): Promise<{ text: string; buttons: ButtonRows }> {
+    return unansweredList(await inboxOf(uid, orgId), now);
+}
+
+/** Koliko mailova čeka tvoj odgovor (šalje li se jutarnja poruka uopšte). */
+export async function unansweredCount(uid: string, orgId: string): Promise<number> {
+    return (await inboxOf(uid, orgId)).filter(i => i.Follow === 'reply' && !i.Done_At).length;
 }
 
 /** Dugmad podsjetnika: d = riješeno (preuzeto prima narudžbu), s = sutra, x = ne podsjećaj. */
