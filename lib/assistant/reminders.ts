@@ -13,17 +13,12 @@ import { sendMessage, type ButtonRows } from '@/lib/telegram/api';
 import { addDays } from '@/lib/voice/dates';
 import { toZoned, zonedToUtcMs } from './datetime';
 import { nextOccurrence, repeatLabel } from './repeat';
-import { buildTodayDigest } from './digest';
-import { createProposalMessage, gapsForDigest, isWorkingDayFor } from './dayProposals';
-import { materialDigest } from './materialAlerts';
+import { createProposalMessage, isWorkingDayFor } from './dayProposals';
 import { chatCardButtons, chatCardText } from './chatMessage';
-import { getLinkByUid, listLinks, noteBotMessage, setDigestDate, setProposalDate, type AssistantLink } from './store';
+import { getLinkByUid, listLinks, noteBotMessage, setProposalDate, type AssistantLink } from './store';
 import type { Task } from '@/lib/types';
 
 const BATCH = 50;
-/** Jutarnji pregled: od 07:00, ali ne kasnije od 11:00 (pregled u podne nema smisla). */
-const DIGEST_FROM_HOUR = 7;
-const DIGEST_UNTIL_HOUR = 11;
 /** Večernji prijedlog rada: 16:30–20:00 (u minutama od ponoći). */
 const PROPOSAL_FROM_MIN = 16 * 60 + 30;
 const PROPOSAL_UNTIL_MIN = 20 * 60;
@@ -112,34 +107,6 @@ export async function sendDueReminders(now: Date, tz: string): Promise<{ sent: n
         }
     }
     return { sent, skipped };
-}
-
-export async function sendMorningDigests(now: Date, tz: string): Promise<number> {
-    const local = toZoned(now, tz);
-    if (local.hour < DIGEST_FROM_HOUR || local.hour >= DIGEST_UNTIL_HOUR) return 0;
-
-    let sent = 0;
-    for (const link of await listLinks()) {
-        if (link.digestDate === local.date) continue;
-        // Datum se upisuje i kad nema šta poslati — da se ne provjerava svake minute.
-        await setDigestDate(link.telegramUserId, local.date);
-        try {
-            // Rupe u upisu rada idu u isti pregled; njihova greška ne smije ugasiti zadatke.
-            const [digest, gaps, material] = await Promise.all([
-                buildTodayDigest(link.orgId, now, tz),
-                gapsForDigest(link.orgId, local.date).catch(e => { console.error('[reminders] rupe nisu izračunate:', e); return null; }),
-                materialDigest(link.orgId, local.date).catch(e => { console.error('[reminders] materijal nije izračunat:', e); return null; }),
-            ]);
-            if (!digest && !gaps && !material) continue;
-            const body = ['Dobro jutro ☀️', digest, material, gaps?.text].filter(Boolean).join('\n\n');
-            await sendMessage(link.chatId, body, gaps?.buttons);
-            await noteBotMessage(link.chatId, 'jutarnji pregled', body, now);
-            sent++;
-        } catch (e) {
-            console.error('[reminders] jutarnji pregled nije poslan:', e);
-        }
-    }
-    return sent;
 }
 
 /**

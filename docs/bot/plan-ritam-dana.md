@@ -2,6 +2,8 @@
 
 Stanje: prijedlog, čeka odobrenje (10.11.2026). Gradi se po skillu `bot-gradnja`.
 
+> **01.12.2026: termini 10:30 i 14:30 su ukinuti** (korisnik: previše poruka). Sat ih više ne šalje; dugmad već poslanih termina i dalje rade. Jutarnji pregled u 07:00 je zamijenjen kratkom porukom samo s dugmadima — 📋 Zadaci i napomene, ✉️ Neodgovoreni mailovi, 🧾 Narudžbe i, kad fali upis rada, 👷 Fali upis rada — a sadržaj stiže tek na dodir (`lib/assistant/morning.ts`). Narudžbu, obilazak procesa i upis dana korisnik sad javlja porukom. Obavijesti pošte i provjere materijala i dalje čekaju prvih 15 minuta iza 10:30 i 14:30. Ostatak ovog plana je istorija.
+
 ## Cilj
 
 Narudžbe, računi, procesi i upis dana ulaze u ERP kroz **dvije poruke dnevno** (10:30 i 14:30), dugmadima. Poslije 15:00 bot sam ne šalje ništa. Niko osim vlasnika ne mora mijenjati navike.

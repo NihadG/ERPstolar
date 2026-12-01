@@ -140,6 +140,34 @@ export function digestText(items: MailInboxItem[], since: Date, now: Date): stri
     return out.join('\n');
 }
 
+/**
+ * Mailovi koji čekaju tvoj odgovor (dugme „✉️ Neodgovoreni mailovi" jutarnje poruke), najstariji
+ * prvi. Ostalo otvoreno (preuzimanje, gradilište) je samo broj, uz uputu na /posta.
+ */
+export function unansweredList(items: MailInboxItem[], now: Date): { text: string; buttons: ButtonRows } {
+    const open = items.filter(isOpen).sort((a, b) => a.Received_At.localeCompare(b.Received_At));
+    const replies = open.filter(i => i.Follow === 'reply');
+    const count = (f: MailFollow) => open.filter(i => i.Follow === f).length;
+    const rest = [count('pickup') ? `${count('pickup')} za preuzimanje` : '', count('task') ? `${count('task')} s gradilišta` : ''].filter(Boolean);
+    const tail = rest.length ? [`Ostalo otvoreno u pošti: ${rest.join(', ')} — /posta`] : [];
+    if (!replies.length) return { text: ['📭 Nijedan mail ne čeka tvoj odgovor.', ...tail].join('\n'), buttons: [] };
+    const shown = replies.slice(0, 10);
+    const buttons: ButtonRows = [];
+    shown.forEach((i, n) => {
+        const b = { text: `✅ ${n + 1}. odgovorio sam`, data: `mf:${i.Message_ID}:d` };
+        if (n % 2 === 0) buttons.push([b]); else buttons[buttons.length - 1].push(b);
+    });
+    return {
+        text: [
+            `↩️ Čeka tvoj odgovor (${replies.length}):`,
+            ...shown.map((i, n) => `${n + 1}. ${who(i)}: „${quote(i.Subject, 60)}" — ${ago(i.Received_At, now)}`),
+            ...(replies.length > shown.length ? [`… i još ${replies.length - shown.length}`] : []),
+            ...tail,
+        ].join('\n'),
+        buttons,
+    };
+}
+
 /** /posta: otvorene stvari, najstarije prve. */
 export function openList(items: MailInboxItem[], now: Date): { text: string; buttons: ButtonRows } {
     const open = items.filter(isOpen).sort((a, b) => a.Received_At.localeCompare(b.Received_At)).slice(0, 10);

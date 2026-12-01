@@ -49,8 +49,8 @@ export function proposalMessage(p: DayProposal, id: string, excluded: number[], 
     return { text, buttons };
 }
 
-/** Red za jutarnji pregled + dugmad za najnovije rupe (najviše 3). */
-export function gapsNote(gaps: DayGap[]): { text: string; buttons: ButtonRows } | null {
+/** Rupe u upisu rada (dugme „👷 Fali upis rada" jutarnje poruke) + dugmad za najnovije (najviše 3). */
+export function gapsNote(gaps: DayGap[]): { text: string; buttons: ButtonRows; days: number } | null {
     if (!gaps.length) return null;
     const shown = gaps.slice(0, 5);
     const text = [
@@ -59,5 +59,5 @@ export function gapsNote(gaps: DayGap[]): { text: string; buttons: ButtonRows } 
         ...(gaps.length > shown.length ? [`… i još ${gaps.length - shown.length}`] : []),
     ].join('\n');
     const buttons: ButtonRows = gaps.slice(0, 3).map(g => [{ text: `📝 Prijedlog za ${shortDate(g.date)}`, data: `gap:${g.date}` }]);
-    return { text, buttons };
+    return { text, buttons, days: gaps.length };
 }

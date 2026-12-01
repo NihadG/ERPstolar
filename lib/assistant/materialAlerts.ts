@@ -29,7 +29,7 @@ import {
     DEFAULT_STOCK_RULES, buildGates, candidateKeys, dueAlerts, rowIsReady, rowLabel, supplierLeadDays,
     type AlertKind, type Gate, type GateMaterialInput, type GateRow, type OrderRef, type StockRules,
 } from '@/lib/materialGates';
-import { answeredMessage, checkMessage, needsOrder, type CheckView } from './materialText';
+import { STATE_ICON, answeredMessage, checkMessage, needsOrder, type CheckView, type SoonGate } from './materialText';
 import { toZoned, zonedToUtcMs } from './datetime';
 import { sendOrderPdf } from './orderDocuments';
 import { listLinks, noteBotMessage, recordOp, type AssistantLink } from './store';
@@ -470,25 +470,20 @@ export async function gatesForProjects(orgId: string, projectIds: string[] | nul
     return mine.length ? workOrderGates(orgId, mine) : [];
 }
 
-/** Jutarnji pregled: kasne narudžbe i ono što treba uskoro, a nije tu. null kad nema ničega. */
-export async function materialDigest(orgId: string, today: string): Promise<string | null> {
-    const ordersSnap = await adminDb().collection('orders').where('Organization_ID', '==', orgId).where('Status', '==', 'Poslano').get();
-    const late = ordersSnap.docs.map(d => d.data() as Order)
-        .filter(o => o.Expected_Delivery && o.Expected_Delivery.slice(0, 10) < today)
-        .sort((a, b) => a.Expected_Delivery.localeCompare(b.Expected_Delivery));
-    const soon: string[] = [];
+/**
+ * Faze na redu (u toku ili do 2 koraka) čiji materijal nije u radioni — dugme „🧾 Narudžbe"
+ * jutarnje poruke (lib/assistant/morning.ts). Zaliha se ne broji.
+ */
+export async function soonMaterial(orgId: string): Promise<SoonGate[]> {
+    const out: SoonGate[] = [];
     for (const g of await gatesForProjects(orgId, null)) {
         for (const gate of g.gates) {
             if (gate.status === 'done' || gate.distance == null || gate.distance > 2) continue;
-            const missing = gate.rows.filter(r => !r.stock && !rowIsReady(r));
-            if (missing.length) soon.push(`• ${g.label} · ${gate.process.toLowerCase()}: ${missing.slice(0, 4).map(r => r.name).join(', ')}${missing.length > 4 ? ` +${missing.length - 4}` : ''}`);
+            const rows = gate.rows.filter(r => !r.stock && !rowIsReady(r)).map(r => ({ name: r.name, state: r.state }));
+            if (rows.length) out.push({ label: g.label, process: gate.process, rows });
         }
     }
-    if (!late.length && !soon.length) return null;
-    const lines = ['📦 Materijal:'];
-    late.slice(0, 6).forEach(o => lines.push(`• kasni ${o.Order_Number} (${o.Supplier_Name}) — trebalo ${Number(o.Expected_Delivery.slice(8, 10))}.${Number(o.Expected_Delivery.slice(5, 7))}.`));
-    soon.slice(0, 8).forEach(l => lines.push(l));
-    return lines.join('\n');
+    return out;
 }
 
 // ─── „Stiglo je …" porukom ────────────────────────────────────────────
@@ -719,7 +714,7 @@ export function gatesText(list: WorkOrderGates[]): string[] {
         out.push(`${g.label}:`);
         for (const gate of open.slice(0, 6)) {
             const when = gate.status === 'active' ? 'u toku' : gate.distance === 0 ? 'na redu' : gate.distance != null ? `za ${gate.distance} koraka` : 'kasnije';
-            const bits = gate.rows.map(r => `${r.state === 'here' ? '✔' : r.state === 'ordered' ? '🚚' : r.state === 'partial' ? '◐' : r.state === 'stock' ? '📦' : '✖'} ${rowLabel(r)}`);
+            const bits = gate.rows.map(r => `${STATE_ICON[r.state]} ${rowLabel(r)}`);
             out.push(`  ${gate.process} (${when}): ${bits.join('; ')}`);
         }
     }
