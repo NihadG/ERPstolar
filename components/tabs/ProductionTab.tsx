@@ -16,6 +16,7 @@ import { useData } from '@/context/DataContext';
 import Modal from '@/components/ui/Modal';
 import WorkOrderPrintTemplate from '@/components/ui/WorkOrderPrintTemplate';
 import AnalyticsDashboard from '@/components/ui/AnalyticsDashboard';
+import { prefetchAnalyticsRaw } from '@/lib/services/profit/analyticsService';
 import OrderSummaryModal from '@/components/ui/OrderSummaryModal';
 import AttendanceFixModal from '@/components/ui/AttendanceFixModal';
 import CustomTasksModal from '@/components/ui/CustomTasksModal';
@@ -595,6 +596,9 @@ export default function ProductionTab({ workOrders, projects, workers, tasks, wo
                     <button
                         className="glass-btn"
                         onClick={() => setProfitDashboardOpen(true)}
+                        // Dohvat krene već na prelazak mišem/fokus — otvaranje ga samo preuzme.
+                        onPointerEnter={() => prefetchAnalyticsRaw(organizationId)}
+                        onFocus={() => prefetchAnalyticsRaw(organizationId)}
                         style={{
                             background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)',
                             color: 'white',

@@ -9,15 +9,15 @@
 //   samo za ZAVRŠENE proizvode.
 // ════════════════════════════════════════════════════════════════════
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useData } from '@/context/DataContext';
 import {
     X, BarChart3, FolderKanban, Package, GitCompareArrows, RefreshCw, Search, Loader2, Users, Fingerprint, AlertTriangle,
 } from 'lucide-react';
 import ProfilesTab from './ProfilesTab';
 import { workOrderDisplayName } from '@/lib/utils';
-import { getAnalyticsRaw, analyticsInput } from '@/lib/services/profit/analyticsService';
-import type { AnalyticsRaw } from '@/lib/services/profit/analyticsService';
+import { loadAnalyticsRaw, cachedAnalyticsRaw, analyticsInput, ANALYTICS_FRESH_MS } from '@/lib/services/profit/analyticsService';
+import type { AnalyticsRaw } from '@/lib/analyticsRaw';
 import {
     computeAnalytics, computeAnalyticsFinance,
     type AnalyticsData, type AnalyticsScope, type AnalyticsProduct, type PvAMetric, type IssueKind,
@@ -89,14 +89,18 @@ function pl(n: number, one: string, few: string, many: string): string {
 
 export default function AnalyticsDashboard({ onClose, projects, showToast, onRefresh, initialRaw }: AnalyticsDashboardProps) {
     const { organizationId, appState } = useData();
-    const allWorkers = appState.workers || [];
+    const allWorkers = useMemo(() => appState.workers || [], [appState.workers]);
     const projectList = useMemo(() => ((projects && projects.length ? projects : appState.projects) || []), [projects, appState.projects]);
 
     const [tab, setTab] = useState<Tab>('overview');
     const [period, setPeriod] = useState<Period>('all');
     const [scope, setScope] = useState<AnalyticsScope>('active');
-    const [raw, setRaw] = useState<AnalyticsRaw | null>(initialRaw || null);
-    const [loading, setLoading] = useState(!initialRaw);
+    // Ponovno otvaranje u istoj sesiji odmah pokaže zadnje brojeve; svježi stižu u pozadini.
+    const [raw, setRaw] = useState<AnalyticsRaw | null>(() => initialRaw || cachedAnalyticsRaw(organizationId));
+    const rawRef = useRef(raw);
+    rawRef.current = raw;
+    const [loading, setLoading] = useState(() => !raw);
+    const [refreshing, setRefreshing] = useState(false);
     const [productFilter, setProductFilter] = useState<ProductFilter>('zavrseno');
 
     // Drill u timeline proizvoda
@@ -108,21 +112,31 @@ export default function AnalyticsDashboard({ onClose, projects, showToast, onRef
     const [projectCal, setProjectCal] = useState<{ projectId: string; projectName: string } | null>(null);
     const [workerCal, setWorkerCal] = useState<{ workerId: string; workerName: string } | null>(null);
 
-    // Dohvat JEDNOM (otvaranje / Osvježi). Promjena perioda/opsega = in-memory (bez novog upita).
-    const loadRaw = useCallback(async () => {
+    // showToast iz app/page.tsx je nova funkcija pri svakom renderu stranice. Da je u zavisnostima,
+    // svaki render bi ponovo pokrenuo dohvat (ranije: cijeli dohvat sa spinnerom) — zato ide kroz ref.
+    const toastRef = useRef(showToast);
+    toastRef.current = showToast;
+
+    // Dohvat na otvaranje / Osvježi / poslije izmjene rada. Promjena perioda/opsega = in-memory
+    // (bez novog upita). Dok postoje brojevi na ekranu, osvježava se u pozadini — bez praznog ekrana.
+    const loadRaw = useCallback(async (opts: { maxAgeMs?: number; force?: boolean } = {}) => {
         if (!organizationId || initialRaw) return;
-        setLoading(true);
+        const background = !!rawRef.current;
+        if (background) setRefreshing(true); else setLoading(true);
         try {
-            setRaw(await getAnalyticsRaw(organizationId));
+            setRaw(await loadAnalyticsRaw(organizationId, opts));
         } catch (e) {
             console.error('analytics load failed', e);
-            showToast?.('Greška pri učitavanju analitike', 'error');
+            toastRef.current?.(background ? 'Osvježavanje analitike nije uspjelo — prikazani su zadnji podaci' : 'Greška pri učitavanju analitike', 'error');
         } finally {
             setLoading(false);
+            setRefreshing(false);
         }
-    }, [organizationId, showToast, initialRaw]);
+    }, [organizationId, initialRaw]);
 
-    useEffect(() => { loadRaw(); }, [loadRaw]);
+    // Otvaranje: upravo predučitani podaci se ne dohvataju ponovo.
+    useEffect(() => { loadRaw({ maxAgeMs: ANALYTICS_FRESH_MS }); }, [loadRaw]);
+    const refresh = useCallback(() => { loadRaw(); }, [loadRaw]);
 
     const input = useMemo(() => (raw ? analyticsInput(raw, projectList, allWorkers) : null), [raw, projectList, allWorkers]);
     // Finansije svih projekata se računaju jednom; period/opseg su samo filteri.
@@ -186,7 +200,10 @@ export default function AnalyticsDashboard({ onClose, projects, showToast, onRef
                                 ))}
                             </div>
                         )}
-                        <button className="ana-icon-btn" onClick={loadRaw} title="Osvježi"><RefreshCw size={16} /></button>
+                        <button className="ana-icon-btn" onClick={refresh} disabled={loading || refreshing} aria-busy={refreshing}
+                            title={refreshing ? 'Osvježavam…' : 'Osvježi'}>
+                            <RefreshCw size={16} className={refreshing ? 'ana-spin' : undefined} />
+                        </button>
                         <button className="ana-icon-btn" onClick={onClose} title="Zatvori"><X size={18} /></button>
                     </div>
                 </div>
@@ -222,7 +239,7 @@ export default function AnalyticsDashboard({ onClose, projects, showToast, onRef
             {timeline && (
                 <ProductTimelineModal
                     isOpen={true}
-                    onClose={() => { setTimeline(null); setTimelineLogs([]); loadRaw(); }}
+                    onClose={() => { setTimeline(null); setTimelineLogs([]); }}
                     productId={timeline.productId}
                     productName={timeline.name}
                     workOrderItem={{ ID: timeline.itemId, Product_ID: timeline.productId, Product_Name: timeline.name, Work_Order_ID: timeline.workOrderId, Status: timeline.itemStatus, Product_Value: timeline.revenue, Actual_Labor_Cost: timeline.labor } as unknown as Parameters<typeof ProductTimelineModal>[0]['workOrderItem']}
@@ -237,7 +254,7 @@ export default function AnalyticsDashboard({ onClose, projects, showToast, onRef
                         if (!organizationId) return { success: false, message: 'Nedostaju podaci' };
                         const { overrideWorkLogs } = await import('@/lib/services');
                         const res = await overrideWorkLogs(timeline.workOrderId, timeline.itemId, entries, organizationId, timeline.productId);
-                        if (res.success) { showToast?.('Ažurirano', 'success'); onRefresh?.('workOrders', 'workLogs'); setTimeline(null); loadRaw(); }
+                        if (res.success) { showToast?.('Ažurirano', 'success'); onRefresh?.('workOrders', 'workLogs'); setTimeline(null); loadRaw({ force: true }); }
                         else showToast?.(res.message, 'error');
                         return res;
                     }}

@@ -41,6 +41,8 @@ export interface AProject {
     products?: FinProduct[];
 }
 export interface AAttendance { Worker_ID: string; Worker_Name?: string; Date: string; Status: string }
+/** Statusi šihtarice koji znače da je radnik bio na poslu (ostali se ne broje). */
+export const PRESENT_STATUSES: ReadonlySet<string> = new Set(['Prisutan', 'Teren']);
 export interface AWorker { Worker_ID: string; Name?: string; Status?: string }
 
 export interface AnalyticsInput {
@@ -254,7 +256,7 @@ export function aggregateWorkers(args: {
         else { a.productsKM += rate; if (l.Product_ID) a.products.add(l.Product_ID); }
     }
     for (const at of args.attendance || []) {
-        if (at.Status !== 'Prisutan' && at.Status !== 'Teren') continue;
+        if (!PRESENT_STATUSES.has(at.Status)) continue;
         if (!inRange(at.Date, range)) continue;
         get(at.Worker_ID, at.Worker_Name).present.add(at.Date);
     }
