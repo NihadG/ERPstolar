@@ -1,0 +1,1139 @@
+/* ════════════════════════════════════════════════════════════════════
+   EDITOR PONUDE (OffersTab — „Nova ponuda" / „Ponuda P-…") — prefiks oe-
+
+   Raspored: JEDNA kolona sadržaja, svaki blok ima isti lijevi i desni rub.
+     1. Osnovno   — naziv, projekat, klijent (+ „Drugi klijent")
+     2. Stavke    — prava tabela preko cijele širine; kad je prostor uži od
+                    ~1040 px (laptop s menijem, tablet, telefon) svaki red
+                    postaje kartica s označenim poljima (container query,
+                    ne viewport — mjeri se širina sadržaja modala).
+     3. Uslovi + Obračun s ekonomijom ponude
+   Ukupno i profit su stalno vidljivi u podnožju modala.
+
+   Tipografija: 12 / 13 / 14 / 15 / 20 px, težine 400 / 500 / 600, bez
+   VERZALA. Brojevi tabularni, novac desno, brojanja (radnika, dana, %)
+   centrirano — zaglavlje kolone uvijek poravnato kao njene ćelije.
+   Jedan akcenat (--accent); zeleno samo za profit/rabat, crveno za minus.
+
+   Globalna pravila za .modal (labeli VERZALOM 11px, polja 46px na
+   telefonu, kvačice 22px…) se ovdje namjerno nadjačavaju selektorima
+   sa .modal .oe — da editor izgleda isto bez obzira na redoslijed CSS-a.
+   ════════════════════════════════════════════════════════════════════ */
+
+/* ── Modal okvir ─────────────────────────────────────────────────────── */
+.modal.modal-xl.oe-modal {
+  max-width: 1440px;
+}
+
+.modal.oe-modal .modal-header {
+  padding: 16px 24px;
+}
+
+.modal.oe-modal .modal-body {
+  --oe-pad-top: 20px;
+  padding: var(--oe-pad-top) 24px 32px;
+}
+
+.oe-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.oe-title-num {
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.oe-status {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.oe-status-draft    { background: var(--surface);  color: #515154; }
+.oe-status-sent     { background: var(--accent-light); color: #0058b0; }
+.oe-status-accepted { background: #e3f6e8; color: #1d7a3a; }
+.oe-status-rejected { background: #ffebe9; color: #c4271d; }
+.oe-status-expired  { background: #fff4e5; color: #8a5000; }
+
+/* ── Sadržaj ─────────────────────────────────────────────────────────── */
+.oe {
+  container-type: inline-size;
+  container-name: oe;
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+/* Globalno „.modal label" je VERZAL 11px — ovdje labeli nose sami svoj stil. */
+.modal .oe label {
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  color: inherit;
+}
+
+.oe-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.oe-muted {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.oe-loading {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 80px 0;
+  color: var(--text-secondary);
+}
+.oe-loading .material-icons-round {
+  font-size: 36px;
+  color: var(--accent);
+  animation: spin 1s linear infinite;
+}
+.oe-loading p { margin: 0; font-size: 13px; }
+
+/* ── Polja ───────────────────────────────────────────────────────────── */
+.oe-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.oe-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.modal .oe input.oe-input,
+.modal .oe textarea.oe-input {
+  width: 100%;
+  height: 40px;
+  min-height: 0;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 400;
+  outline: none;
+  box-shadow: none;
+  transition: background var(--transition), border-color var(--transition), box-shadow var(--transition);
+}
+
+.modal .oe textarea.oe-input {
+  height: auto;
+  min-height: 96px;
+  padding: 10px 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.modal .oe input.oe-input:hover,
+.modal .oe textarea.oe-input:hover {
+  background: var(--surface-hover);
+}
+
+.modal .oe input.oe-input:focus,
+.modal .oe textarea.oe-input:focus {
+  background: var(--background);
+  border-color: var(--accent);
+  box-shadow: var(--cm-focus-ring);
+}
+
+.modal .oe input.oe-input::placeholder,
+.modal .oe textarea.oe-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.modal .oe input.oe-input-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.oe input[type="number"]::-webkit-outer-spin-button,
+.oe input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* SearchableSelect (projekat) — isto ispunjeno polje kao ostala. */
+.oe .oe-field .searchable-select-trigger {
+  height: 40px;
+  padding: 0 10px 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: none;
+}
+.oe .oe-field .searchable-select-trigger:hover {
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+.oe .oe-field .searchable-select-trigger.active,
+.oe .oe-field .searchable-select-trigger:focus-visible {
+  background: var(--background);
+  border-color: var(--accent);
+  box-shadow: var(--cm-focus-ring);
+}
+.oe .oe-field .searchable-select-trigger .trigger-text {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Segmentni izbor (valuta, jezik, tip klijenta). */
+.oe-seg {
+  display: flex;
+  gap: 2px;
+  height: 40px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.oe .oe-seg button {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  margin: 0;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+.oe .oe-seg button:hover { color: var(--text-primary); }
+.oe .oe-seg button[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+}
+
+/* Prekidač (rabat, sklapanje, PDV). Input nije direktno dijete labela —
+   inače ga hvata globalno „.modal label:has(> input[type=checkbox])". */
+.oe-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+.modal .oe .oe-switch { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.oe-switch-ctl {
+  position: relative;
+  flex-shrink: 0;
+  width: 36px;
+  height: 22px;
+}
+.modal .oe .oe-switch-ctl input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+.oe-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--surface-active);
+  transition: background var(--transition);
+}
+.oe-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform var(--transition);
+}
+.oe-switch-ctl input:checked + .oe-switch-track { background: var(--accent); }
+.oe-switch-ctl input:checked + .oe-switch-track::after { transform: translateX(14px); }
+.oe-switch-ctl input:focus-visible + .oe-switch-track { box-shadow: var(--cm-focus-ring); }
+
+/* Kvačica s tekstom (štampa razrade rabata). */
+.oe-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.modal .oe .oe-check { font-size: 13px; color: var(--text-primary); }
+.oe-check-ctl { display: inline-flex; }
+.modal .oe .oe-check-ctl input[type="checkbox"],
+.modal .oe input.oe-checkbox {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Polje s jedinicom (%, KM, „popust"). */
+.oe-affix {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.modal .oe .oe-affix input.oe-input {
+  width: 88px;
+  height: 34px;
+}
+.oe-affix-unit {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* Dugmad unutar editora. */
+.oe .oe-btn-quiet,
+.oe .oe-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+.oe .oe-btn-quiet {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+}
+.oe .oe-btn-quiet:hover { background: var(--accent-light); }
+.oe .oe-btn-secondary {
+  border: 1px solid var(--border-light);
+  background: var(--background);
+  color: var(--text-primary);
+}
+.oe .oe-btn-secondary:hover { background: var(--surface); }
+.oe .oe-btn-quiet .material-icons-round,
+.oe .oe-btn-secondary .material-icons-round { font-size: 17px; }
+
+.oe .oe-icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+.oe .oe-icon-btn:hover { background: var(--surface); color: var(--accent); }
+.oe .oe-icon-btn .material-icons-round { font-size: 16px; }
+
+/* ── Baner zaključane ponude ─────────────────────────────────────────── */
+.oe-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #fff8ec;
+  border: 1px solid #f3dcb2;
+}
+.oe-banner-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 18px !important;
+  color: #8a5000;
+}
+.oe-banner-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+.oe-banner-text strong { font-weight: 600; }
+.oe-banner-warn { color: #8a5000; font-weight: 500; }
+.oe-banner-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* ── 1. Osnovno ──────────────────────────────────────────────────────── */
+.oe-basics {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.oe-basics-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.oe-client {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.oe-client.is-override { padding-bottom: 16px; }
+
+.oe-client-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.oe-avatar {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--background);
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.oe-client-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oe-client-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.oe-client-name > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oe-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-light);
+  color: #0058b0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.oe-client-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oe-client-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 16px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--background);
+}
+.oe-client-form .oe-span-all { grid-column: 1 / -1; }
+/* Na sivoj podlozi klijenta polja su bijela → ovdje sivo kao i drugdje. */
+.oe-client-form .cpk-status { margin-top: 2px; }
+
+/* ── 2. Stavke ───────────────────────────────────────────────────────── */
+.oe-items {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oe-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.oe-section-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.modal .oe .oe-section-title h3,
+.modal .oe .oe-panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.oe-section-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.oe-rabat {
+  display: flex;
+  align-items: center;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px 10px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.oe-rabat-label { font-size: 13px; font-weight: 500; }
+.oe-rabat .oe-check { margin-left: auto; }
+.modal .oe .oe-rabat .oe-affix input.oe-input { background: var(--background); }
+
+/* Tabela: div-grid (ne <table>) da bi se red mogao preslagati u karticu. */
+.oe-table {
+  --oe-cols: 28px minmax(200px, 1fr) 104px 72px 72px 92px 104px 112px 116px 124px;
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  background: var(--background);
+}
+.oe-table.has-rabat {
+  --oe-cols: 28px minmax(180px, 1fr) 100px 64px 64px 88px 100px 108px 76px 112px 120px;
+}
+
+/* Ćelije su poravnate na VRH: polja (34px) stoje u istoj liniji i kad
+   neka ćelija ima drugi red („nakon rabata", precrtana cijena). */
+.oe-tr {
+  display: grid;
+  grid-template-columns: var(--oe-cols);
+  column-gap: 8px;
+  align-items: start;
+  min-height: 60px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-light);
+}
+.oe-tr:last-child { border-bottom: none; }
+.oe-tr:not(.oe-thead):hover { background: #fafafc; }
+
+.oe-thead {
+  position: sticky;
+  /* Ljepljivo se mjeri od sadržaja (ispod paddinga) — pomjeri na vidljivi vrh. */
+  top: calc(-1 * var(--oe-pad-top, 20px));
+  z-index: 3;
+  min-height: 40px;
+  padding-top: 0;
+  padding-bottom: 0;
+  align-items: center;
+  border-radius: 12px 12px 0 0;
+  background: #f7f7f9;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.oe-c {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+.oe-c.num { align-items: flex-end; text-align: right; }
+.oe-c.mid { align-items: center; text-align: center; }
+.oe-c.c-inc { align-items: flex-start; padding-top: 8px; }
+.oe-c.c-name { padding-top: 7px; }
+.oe-thead .oe-c.c-inc,
+.oe-thead .oe-c.c-name { padding-top: 0; }
+
+/* Vrijednost bez polja zauzima visinu polja — u liniji je s njima. */
+.oe-val {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.oe-val-wrap .oe-val,
+.oe-extras .oe-val { min-height: 0; }
+.oe-strong { font-weight: 600; }
+
+.oe-val-wrap {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.oe .oe-refresh { opacity: 0; }
+.oe-tr:hover .oe-refresh,
+.oe .oe-refresh:focus-visible { opacity: 1; }
+
+.oe-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.oe-sub.is-pos { color: #1d7a3a; }
+.oe-sub.is-neg { color: #c4271d; }
+.oe-strike {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+  font-weight: 400;
+}
+
+/* Naziv proizvoda: do dva reda, ostatak u title. */
+.oe-pname {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.oe-pname-text {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.oe-pname .oe-icon-btn { margin-top: -3px; width: 24px; height: 24px; }
+.oe-lock {
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 15px !important;
+  color: var(--text-secondary);
+}
+.oe-pmeta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Brojčana polja u ćeliji — ispunjena, bez okvira, poravnata kao kolona. */
+.modal .oe .oe-tr input.oe-num {
+  width: 100%;
+  height: 34px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: inherit;
+  outline: none;
+  box-shadow: none;
+  -moz-appearance: textfield;
+  transition: background var(--transition), border-color var(--transition), box-shadow var(--transition);
+}
+.modal .oe .oe-tr input.oe-num::placeholder { color: var(--text-tertiary); font-weight: 400; }
+.modal .oe .oe-tr input.oe-num:hover:not(:disabled) { background: var(--surface-hover); }
+.modal .oe .oe-tr input.oe-num:focus {
+  background: var(--background);
+  border-color: var(--accent);
+  box-shadow: var(--cm-focus-ring);
+}
+.modal .oe .oe-tr input.oe-num:disabled {
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: default;
+}
+.modal .oe .oe-tr input.oe-num.is-neg { color: #c4271d; }
+
+/* Usluge: tiho dugme koje izgleda kao vrijednost ćelije. */
+.oe .oe-extras {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--transition), color var(--transition), background var(--transition);
+}
+.oe .oe-extras .material-icons-round { font-size: 16px; }
+.oe .oe-extras.has {
+  border-style: solid;
+  border-color: transparent;
+  background: var(--surface);
+  color: var(--text-primary);
+}
+.oe .oe-extras:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.oe .oe-extras:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.oe-extras-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Isključena / zaključana stavka. */
+.oe-tr.is-off .c-name,
+.oe-tr.is-off .oe-c[data-label] { opacity: 0.45; }
+.oe-tr.is-locked:not(.is-off) { background: #fbfbfc; }
+
+/* ── 3. Uslovi + Obračun ─────────────────────────────────────────────── */
+.oe-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.oe-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  background: var(--background);
+}
+
+.oe-terms-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.oe-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--border-light);
+}
+.oe-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+
+/* Obračun */
+.oe-sum {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.oe-sum > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+}
+.oe-sum dt {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.oe-sum dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.oe-sum > div.is-pos dd { color: #1d7a3a; }
+
+.oe-sum .oe-sum-total {
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-light);
+}
+.oe-sum .oe-sum-total dt {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.oe-sum .oe-sum-total dd {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.oe-econ {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 6px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+.oe-econ-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.oe-econ-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-light);
+}
+.oe-econ-seg { height: 100%; }
+.oe-econ-seg + .oe-econ-seg { border-left: 2px solid var(--surface); }
+
+.oe-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 2px;
+  vertical-align: 1px;
+}
+.sw-mat { background: #8e8e93; }
+.sw-lab { background: #b3b3b8; }
+.sw-ext { background: #d2d2d7; }
+.sw-pro { background: var(--accent); }
+
+.oe-econ-list > div { padding: 6px 0; }
+.oe-econ-list dt { color: var(--text-primary); }
+.oe-dt-note {
+  display: block;
+  margin: 2px 0 0 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.oe-econ-list .oe-econ-profit dt,
+.oe-econ-list .oe-econ-profit dd { font-weight: 600; }
+.oe-econ-list .oe-econ-profit dd { color: var(--accent); }
+.oe-econ-list .oe-econ-profit.is-neg dd { color: #c4271d; }
+
+/* ── Podnožje: ukupno + profit + akcije ─────────────────────────────── */
+.modal.oe-modal .modal-footer {
+  display: block;
+  padding: 12px 24px;
+}
+.oe-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 1380px;
+  margin: 0 auto;
+}
+.oe-footer-sum {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.oe-footer-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.oe-footer-total {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.oe-footer-profit {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1d7a3a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.oe-footer-profit.is-neg { color: #c4271d; }
+.oe-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+.oe-footer-actions .btn,
+.oe-footer-actions .glass-btn {
+  height: 40px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   RASPORED PO ŠIRINI SADRŽAJA (container „oe")
+   ════════════════════════════════════════════════════════════════════ */
+
+@container oe (min-width: 640px) {
+  .oe-basics-row { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .oe-client-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container oe (min-width: 900px) {
+  .oe-client-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .oe-bottom { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
+}
+
+@container oe (min-width: 1200px) {
+  .oe-terms-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+/* Uže od tabele: svaki red postaje kartica s označenim poljima. */
+@container oe (max-width: 1039px) {
+  .oe-thead { display: none; }
+
+  .oe-table {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .oe-tr {
+    position: relative;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    column-gap: 10px;
+    row-gap: 12px;
+    align-items: start;
+    min-height: 0;
+    padding: 14px 16px 16px;
+    border: 1px solid var(--border-light);
+    border-radius: 12px;
+    background: var(--background);
+  }
+  .oe-tr:last-child { border-bottom: 1px solid var(--border-light); }
+  .oe-tr:not(.oe-thead):hover { background: var(--background); }
+
+  .oe-tr .c-inc {
+    position: absolute;
+    top: 15px;
+    left: 14px;
+    padding-top: 0;
+  }
+  .oe-tr .c-name {
+    grid-column: 1 / span 3;
+    grid-row: 1;
+    padding-top: 0;
+    padding-left: 30px;
+  }
+  .oe-tr .c-tot {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
+  /* Polja kartice: oznaka iznad vrijednosti, sve lijevo poravnato. */
+  .oe-tr .oe-c[data-label] {
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 4px;
+    text-align: left;
+  }
+  .oe-tr .oe-c[data-label]::before {
+    content: attr(data-label);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+  .oe-tr .c-tot[data-label] {
+    align-items: flex-end;
+    text-align: right;
+  }
+  .oe-tr .c-tot .oe-val { font-size: 15px; }
+  .oe-tr .c-mat .oe-val-wrap,
+  .oe-tr .c-unit .oe-val { min-height: 34px; display: inline-flex; align-items: center; }
+  .oe-tr .c-mat .oe-val-wrap { flex-direction: row-reverse; justify-content: flex-end; }
+  .oe .oe-tr .oe-refresh { opacity: 1; }
+  .oe .oe-extras { justify-content: flex-start; }
+  /* Uža polja: „nakon rabata 11.191,60" se prelama umjesto da izlazi iz kartice. */
+  .oe-tr .oe-sub { white-space: normal; overflow-wrap: anywhere; }
+
+  /* Isključena stavka: samo naziv (bez polja) — lista ostaje kratka. */
+  .oe-tr.is-off .oe-c[data-label]:not(.c-tot) { display: none; }
+  .oe-tr.is-off .c-tot { opacity: 0.45; }
+  .oe-tr.is-off { padding-bottom: 14px; }
+  .oe-tr.is-locked:not(.is-off) { background: #fbfbfc; }
+
+  .oe-rabat .oe-check { margin-left: 0; }
+}
+
+/* Telefon (i vrlo uzak modal): tri polja u redu. */
+@container oe (max-width: 560px) {
+  .oe { gap: 24px; }
+  .oe-tr { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 14px 14px 16px; }
+  .oe-tr .c-name { grid-column: 1 / span 2; }
+  .oe-tr .c-tot { grid-column: 3; }
+  .oe-terms-grid { grid-template-columns: minmax(0, 1fr); }
+  .oe-section-head { align-items: flex-start; }
+  .oe-panel { padding: 16px; }
+  /* Klijent: ime i adresa u punoj širini, dugme ispod njih. */
+  .oe-client-row { flex-wrap: wrap; row-gap: 4px; }
+  .oe-client-text { flex-basis: calc(100% - 48px); }
+  .oe-client-meta { white-space: normal; }
+  .oe-client-row .oe-btn-quiet { margin-left: 40px; padding: 0 8px; }
+}
+
+/* ── Telefon: veće mete za prst, 16px polja (bez iOS zuma) ───────────── */
+@media (max-width: 768px) {
+  .modal.oe-modal .modal-header { padding: 14px 16px; }
+  .modal.oe-modal .modal-body { --oe-pad-top: 16px; padding: var(--oe-pad-top) 16px 28px; }
+  .oe-title { font-size: 17px; gap: 8px; }
+
+  .modal .oe input.oe-input,
+  .modal .oe .oe-seg,
+  .oe .oe-field .searchable-select-trigger { height: 46px; border-radius: 10px; }
+  .modal .oe input.oe-input,
+  .modal .oe textarea.oe-input { font-size: 16px !important; padding-left: 12px; padding-right: 12px; }
+  .modal .oe .oe-affix input.oe-input { height: 40px; width: 92px; }
+
+  .modal .oe .oe-tr input.oe-num {
+    height: 42px;
+    border-radius: 10px;
+    padding: 0 10px;
+    font-size: 16px !important;
+  }
+  .oe .oe-extras { height: 42px; border-radius: 10px; }
+  .oe-tr .c-mat .oe-val-wrap,
+  .oe-tr .c-unit .oe-val { min-height: 42px; }
+
+  .modal .oe input.oe-checkbox,
+  .modal .oe .oe-check-ctl input[type="checkbox"] { width: 22px; height: 22px; }
+  .oe-tr .c-name { padding-left: 34px; }
+  .oe-tr .c-inc { top: 14px; }
+
+  .oe .oe-btn-quiet,
+  .oe .oe-btn-secondary { height: 40px; }
+
+  /* Podnožje: ukupno lijevo, jedno dugme desno („Otkaži" = X / povuci dolje). */
+  .modal.oe-modal .modal-footer {
+    display: block;
+    padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+  }
+  .oe-footer { gap: 12px; }
+  /* Iznos se nikad ne skraćuje; dug natpis dugmeta prelazi u dva reda. */
+  .oe-footer-sum { flex-direction: column; align-items: flex-start; gap: 0; flex-shrink: 0; }
+  .oe-footer-actions { flex: 1 1 auto; min-width: 0; justify-content: flex-end; }
+  .oe-footer-label { font-size: 12px; }
+  .oe-footer-total { font-size: 18px; }
+  .oe-footer-profit { font-size: 12px; }
+  .modal.oe-modal .modal-footer .oe-cancel { display: none; }
+  .modal.oe-modal .modal-footer button {
+    width: auto;
+    min-width: 0;
+    height: auto;
+    min-height: 48px;
+    padding: 6px 18px;
+    font-size: 15px;
+    line-height: 1.2;
+    white-space: normal;
+    text-align: center;
+  }
+}

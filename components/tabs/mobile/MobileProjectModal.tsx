@@ -6,15 +6,19 @@ import { useOverlayGuard } from './overlayGuard';
 import { createPortal } from 'react-dom';
 import type { Project } from '@/lib/types';
 import { PROJECT_STATUSES } from '@/lib/types';
+import ClientPicker from '@/components/ui/ClientPicker';
+import { clientFieldsForProject, type ClientRecord } from '@/lib/clients';
 
 interface MobileProjectModalProps {
     isOpen: boolean;
     onClose: () => void;
     project: Partial<Project> | null;
     onSave: (project: Partial<Project>) => void;
+    /** Imenik klijenata (bez ovog projekta) — polje „Klijent" nudi postojeće. */
+    clientDirectory?: ClientRecord[];
 }
 
-export default function MobileProjectModal({ isOpen, onClose, project, onSave }: MobileProjectModalProps) {
+export default function MobileProjectModal({ isOpen, onClose, project, onSave, clientDirectory = [] }: MobileProjectModalProps) {
     const [shouldRender, setShouldRender] = useState(isOpen);
     const [animationClass, setAnimationClass] = useState('');
 
@@ -86,14 +90,48 @@ export default function MobileProjectModal({ isOpen, onClose, project, onSave }:
                 {/* Content */}
                 <div className="sheet-content">
                     <div className="form-group">
-                        <label>Klijent / Ime projekta <span className="required">*</span></label>
+                        <label>Naziv projekta</label>
                         <input
                             type="text"
                             className="mobile-input large"
-                            placeholder="npr. Kuhinja - Ivan Horvat"
-                            value={formData.Client_Name || ''}
-                            onChange={(e) => setFormData({ ...formData, Client_Name: e.target.value })}
+                            placeholder="npr. Kuhinja Begović"
+                            value={formData.Name || ''}
+                            onChange={(e) => setFormData({ ...formData, Name: e.target.value })}
                         />
+                    </div>
+
+                    <div className="form-group">
+                        <label>Klijent <span className="required">*</span></label>
+                        <ClientPicker
+                            touch
+                            value={formData.Client_Name || ''}
+                            onChange={name => setFormData({ ...formData, Client_Name: name })}
+                            onPick={client => setFormData({ ...formData, ...clientFieldsForProject(client, formData) })}
+                            directory={clientDirectory}
+                        />
+                    </div>
+
+                    <div className="form-pair">
+                        <div className="form-group">
+                            <label>Telefon</label>
+                            <input
+                                type="tel"
+                                className="mobile-input"
+                                placeholder="06x xxx xxx"
+                                value={formData.Client_Phone || ''}
+                                onChange={(e) => setFormData({ ...formData, Client_Phone: e.target.value })}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label>Email</label>
+                            <input
+                                type="email"
+                                className="mobile-input"
+                                placeholder="ime@primjer.ba"
+                                value={formData.Client_Email || ''}
+                                onChange={(e) => setFormData({ ...formData, Client_Email: e.target.value })}
+                            />
+                        </div>
                     </div>
 
                     <div className="form-group">
@@ -328,6 +366,23 @@ export default function MobileProjectModal({ isOpen, onClose, project, onSave }:
 
                 .form-group:last-child {
                     margin-bottom: 0;
+                }
+
+                /* Telefon + email: jedan ispod drugog na uskom ekranu, jedan pored drugog od 440px. */
+                .form-pair {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    column-gap: 12px;
+                }
+
+                .form-pair .form-group:last-child {
+                    margin-bottom: 24px;
+                }
+
+                @media (min-width: 440px) {
+                    .form-pair {
+                        grid-template-columns: 1fr 1fr;
+                    }
                 }
 
                 .form-group label {

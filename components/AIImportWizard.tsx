@@ -28,6 +28,7 @@ import {
     saveProject,
     getProjects,
 } from '../lib/database';
+import ProjectPickList from './ui/ProjectPickList';
 import './AIImportWizard.css';
 
 interface AIImportWizardProps {
@@ -420,7 +421,7 @@ export default function AIImportWizard({
                 return (
                     <div className="ai-import-project-selection">
                         <p className="ai-import-instruction">
-                            Proizvodi se dodaju u projekat. Odaberite projekat:
+                            U koji projekat idu proizvodi?
                         </p>
                         {projects.length === 0 ? (
                             <div className="ai-import-empty">
@@ -428,21 +429,7 @@ export default function AIImportWizard({
                                 <p>Nemate nijedan projekat. Kreirajte projekat prvo.</p>
                             </div>
                         ) : (
-                            <div className="ai-import-project-list">
-                                {projects.map((project) => (
-                                    <button
-                                        key={project.Project_ID}
-                                        className="ai-import-project-card"
-                                        onClick={() => handleSelectProject(project.Project_ID)}
-                                    >
-                                        <span className="ai-import-project-name">{project.Client_Name}</span>
-                                        <span className="ai-import-project-address">{project.Address || 'Bez adrese'}</span>
-                                        <span className={`status-badge status-${project.Status.toLowerCase().replace(/\s+/g, '-')}`}>
-                                            {project.Status}
-                                        </span>
-                                    </button>
-                                ))}
-                            </div>
+                            <ProjectPickList projects={projects} onPick={handleSelectProject} />
                         )}
                         <button
                             className="btn btn-secondary"
@@ -470,7 +457,10 @@ export default function AIImportWizard({
                             </span>
                             {entityType === 'products' && selectedProjectId && (
                                 <span className="ai-import-project-badge">
-                                    → {projects.find(p => p.Project_ID === selectedProjectId)?.Client_Name}
+                                    → {(() => {
+                                        const p = projects.find(x => x.Project_ID === selectedProjectId);
+                                        return p ? [p.Name || p.Client_Name, p.Name ? p.Client_Name : ''].filter(Boolean).join(' · ') : '';
+                                    })()}
                                 </span>
                             )}
                         </div>
