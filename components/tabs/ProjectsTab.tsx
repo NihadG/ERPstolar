@@ -21,6 +21,8 @@ import Modal from '@/components/ui/Modal';
 import GlassModal, { type GlassModalData } from '@/components/ui/GlassModal';
 import AluDoorModal, { type AluDoorModalData } from '@/components/ui/AluDoorModal';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import ClientPicker from '@/components/ui/ClientPicker';
+import { buildClientDirectory, canonicalClientName, clientFieldsForProject } from '@/lib/clients';
 import MaterialSelectModal, { type SelectedMaterial } from '@/components/ui/MaterialSelectModal';
 
 import ProductTimelineModal from '@/components/ui/ProductTimelineModal';
@@ -299,6 +301,17 @@ export default function ProjectsTab({ projects, materials, workOrders = [], offe
         });
     }
 
+    // Imenik klijenata (lib/clients.ts) — polje „Klijent" nudi postojeće i prepoznaje duplikate.
+    const clientDirectory = useMemo(() => buildClientDirectory(projects, offers), [projects, offers]);
+    /** Imenik bez projekta koji se uređuje — da se projekat ne poredi sam sa sobom. */
+    function clientDirectoryFor(projectId?: string) {
+        if (!projectId) return clientDirectory;
+        return buildClientDirectory(
+            projects.filter(p => p.Project_ID !== projectId),
+            offers.filter(o => o.Project_ID !== projectId),
+        );
+    }
+
     function openProjectModal(project?: Project) {
         setEditingProject(project || {});
         setProjectModal(true);
@@ -349,8 +362,14 @@ export default function ProjectsTab({ projects, materials, workOrders = [], offe
             return;
         }
 
+        // Isti klijent pod drugim zapisom („Gavrilovic" / „Gavrilović") ostaje JEDAN klijent —
+        // upisuje se zapis koji ERP već vodi (imenik bez ovog projekta).
+        const clientName = canonicalClientName(dataToSave.Client_Name, clientDirectoryFor(dataToSave.Project_ID));
+        if (clientName !== dataToSave.Client_Name.trim()) {
+            showToast(`Klijent usklađen s postojećim: ${clientName}`, 'info');
+        }
         const isNew = !dataToSave.Project_ID;
-        const result = await saveProject(dataToSave, organizationId);
+        const result = await saveProject({ ...dataToSave, Client_Name: clientName }, organizationId);
         if (result.success) {
             showToast(result.message, 'success');
             setProjectModal(false);
@@ -1044,103 +1063,14 @@ export default function ProjectsTab({ projects, materials, workOrders = [], offe
                 />
 
                 {/* Modals are shared but different for mobile */}
-                {/* Project Modal */}
-                {isMobile ? (
-                    <MobileProjectModal
-                        isOpen={projectModal}
-                        onClose={() => setProjectModal(false)}
-                        project={editingProject}
-                        onSave={handleSaveProject}
-                    />
-                ) : (
-                    <Modal
-                        isOpen={projectModal}
-                        onClose={() => setProjectModal(false)}
-                        title={editingProject?.Project_ID ? "Uredi Projekat" : "Novi Projekat"}
-                    >
-                        <div className="form-group">
-                            <label>Klijent / Ime projekta</label>
-                            <input
-                                type="text"
-                                className="form-control"
-                                value={editingProject?.Client_Name || ''}
-                                onChange={(e) => setEditingProject({ ...editingProject, Client_Name: e.target.value })}
-                                placeholder="Unesite ime klijenta"
-                            />
-                        </div>
-                        <div className="form-group">
-                            <label>Adresa</label>
-                            <input
-                                type="text"
-                                className="form-control"
-                                value={editingProject?.Address || ''}
-                                onChange={(e) => setEditingProject({ ...editingProject, Address: e.target.value })}
-                                placeholder="Adresa lokacije"
-                            />
-                        </div>
-                        <div className="form-group">
-                            <label>Tip klijenta</label>
-                            <div style={{ display: 'flex', gap: '8px' }}>
-                                <button
-                                    type="button"
-                                    className={`glass-btn ${(editingProject?.Client_Type || 'fizicko') === 'fizicko' ? 'glass-btn-primary' : ''}`}
-                                    onClick={() => setEditingProject({ ...editingProject, Client_Type: 'fizicko' })}
-                                    style={{ flex: 1, fontSize: '13px', padding: '8px 12px' }}
-                                >
-                                    Fizičko lice
-                                </button>
-                                <button
-                                    type="button"
-                                    className={`glass-btn ${editingProject?.Client_Type === 'pravno' ? 'glass-btn-primary' : ''}`}
-                                    onClick={() => setEditingProject({ ...editingProject, Client_Type: 'pravno' })}
-                                    style={{ flex: 1, fontSize: '13px', padding: '8px 12px' }}
-                                >
-                                    Pravno lice
-                                </button>
-                            </div>
-                        </div>
-                        {editingProject?.Client_Type === 'pravno' && (
-                            <>
-                                <div className="form-group">
-                                    <label>ID broj (JIB)</label>
-                                    <input
-                                        type="text"
-                                        className="form-control"
-                                        value={editingProject?.Client_ID_Number || ''}
-                                        onChange={(e) => setEditingProject({ ...editingProject, Client_ID_Number: e.target.value })}
-                                        placeholder="4200000000000"
-                                    />
-                                </div>
-                                <div className="form-group">
-                                    <label>PDV broj</label>
-                                    <input
-                                        type="text"
-                                        className="form-control"
-                                        value={editingProject?.Client_PDV_Number || ''}
-                                        onChange={(e) => setEditingProject({ ...editingProject, Client_PDV_Number: e.target.value })}
-                                        placeholder="200000000000"
-                                    />
-                                </div>
-                            </>
-                        )}
-                        <div className="form-group">
-                            <label>Status</label>
-                            <select
-                                className="form-control"
-                                value={editingProject?.Status || 'Nacrt'}
-                                onChange={(e) => setEditingProject({ ...editingProject, Status: e.target.value })}
-                            >
-                                {PROJECT_STATUSES.map(status => (
-                                    <option key={status} value={status}>{status}</option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="modal-actions">
-                            <button className="btn btn-secondary" onClick={() => setProjectModal(false)}>Otkaži</button>
-                            <button className="btn btn-primary" onClick={() => handleSaveProject()}>Sačuvaj</button>
-                        </div>
-                    </Modal>
-                )}
+                {/* Project Modal — ovaj put je samo za telefon */}
+                <MobileProjectModal
+                    isOpen={projectModal}
+                    onClose={() => setProjectModal(false)}
+                    project={editingProject}
+                    onSave={handleSaveProject}
+                    clientDirectory={clientDirectoryFor(editingProject?.Project_ID)}
+                />
 
                 {/* Shared Modals for Mobile */}
                 {/* Product Modal */}
@@ -2375,11 +2305,14 @@ export default function ProjectsTab({ projects, materials, workOrders = [], offe
                     />
                 </div>
                 <div className="form-group">
-                    <label>Klijent *</label>
-                    <input
-                        type="text"
+                    <label htmlFor="project-client">Klijent *</label>
+                    {/* Kucaj ili izaberi postojećeg — izbor popuni telefon, email, tip i JIB/PDV. */}
+                    <ClientPicker
+                        id="project-client"
                         value={editingProject?.Client_Name || ''}
-                        onChange={(e) => setEditingProject({ ...editingProject, Client_Name: e.target.value })}
+                        onChange={name => setEditingProject({ ...editingProject, Client_Name: name })}
+                        onPick={client => setEditingProject({ ...editingProject, ...clientFieldsForProject(client, editingProject || {}) })}
+                        directory={clientDirectoryFor(editingProject?.Project_ID)}
                     />
                 </div>
                 <div className="form-row">

@@ -175,46 +175,23 @@
 
 /* Project Selection (Step 1.5) */
 .ai-import-project-selection {
-    max-width: 600px;
+    max-width: 720px;
     margin: 0 auto;
-}
-
-.ai-import-project-list {
+    width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    margin-bottom: 20px;
-    max-height: 400px;
-    overflow-y: auto;
-}
-
-.ai-import-project-card {
-    display: flex;
-    align-items: center;
     gap: 16px;
-    padding: 16px 20px;
-    background: white;
-    border: 2px solid var(--border-light);
-    border-radius: 12px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    text-align: left;
 }
 
-.ai-import-project-card:hover {
-    border-color: var(--accent);
-    background: var(--accent-light);
-}
-
-.ai-import-project-name {
-    flex: 1;
+.ai-import-project-selection .ai-import-instruction {
+    margin: 0;
+    font-size: 15px;
     font-weight: 600;
     color: var(--text-primary);
 }
 
-.ai-import-project-address {
-    color: var(--text-secondary);
-    font-size: 13px;
+.ai-import-project-selection > .btn {
+    align-self: flex-start;
 }
 
 .ai-import-empty {

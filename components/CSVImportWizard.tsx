@@ -22,6 +22,7 @@ import {
     saveProject,
     getProjects,
 } from '../lib/database';
+import ProjectPickList from './ui/ProjectPickList';
 import './CSVImportWizard.css';
 
 interface CSVImportWizardProps {
@@ -464,7 +465,7 @@ export default function CSVImportWizard({
                 return (
                     <div className="csv-import-project-selection">
                         <p className="csv-import-instruction">
-                            Proizvodi se dodaju u projekat. Odaberite projekat:
+                            U koji projekat idu proizvodi?
                         </p>
                         {projects.length === 0 ? (
                             <div className="csv-import-empty">
@@ -472,18 +473,7 @@ export default function CSVImportWizard({
                                 <p>Nemate nijedan projekat. Kreirajte projekat prvo.</p>
                             </div>
                         ) : (
-                            <div className="csv-import-project-list">
-                                {projects.map((project) => (
-                                    <button
-                                        key={project.Project_ID}
-                                        className="csv-import-project-card"
-                                        onClick={() => handleSelectProject(project.Project_ID)}
-                                    >
-                                        <span className="csv-import-project-name">{project.Client_Name}</span>
-                                        <span className="csv-import-project-address">{project.Address || 'Bez adrese'}</span>
-                                    </button>
-                                ))}
-                            </div>
+                            <ProjectPickList projects={projects} onPick={handleSelectProject} />
                         )}
                         <button className="btn btn-secondary" onClick={() => setStep(1)}>
                             <span className="material-icons-round">arrow_back</span>
@@ -504,7 +494,10 @@ export default function CSVImportWizard({
                             </span>
                             {entityType === 'products' && selectedProjectId && (
                                 <span className="csv-import-project-badge">
-                                    → {projects.find(p => p.Project_ID === selectedProjectId)?.Client_Name}
+                                    → {(() => {
+                                        const p = projects.find(x => x.Project_ID === selectedProjectId);
+                                        return p ? [p.Name || p.Client_Name, p.Name ? p.Client_Name : ''].filter(Boolean).join(' · ') : '';
+                                    })()}
                                 </span>
                             )}
                         </div>

@@ -22,6 +22,18 @@ import MobileOffersView from './mobile/MobileOffersView';
 import { useGoogleIntegration } from '@/lib/google/useGoogleIntegration';
 import { fileToSubfolder } from '@/lib/google/projectDrive';
 import { Search, ListFilter, ArrowUpDown, Plus } from 'lucide-react';
+import ClientPicker from '@/components/ui/ClientPicker';
+import { buildClientDirectory, type ClientRecord } from '@/lib/clients';
+import './OfferEditor.css';
+
+/** Ton oznake statusa u naslovu editora ponude (OfferEditor.css: .oe-status-*). */
+const OFFER_STATUS_TONE: Record<string, string> = {
+    'Nacrt': 'draft',
+    'Poslano': 'sent',
+    'Prihvaćeno': 'accepted',
+    'Odbijeno': 'rejected',
+    'Isteklo': 'expired',
+};
 
 interface Extra {
     name: string;
@@ -64,9 +76,13 @@ interface OffersTabProps {
     onClearAutoEdit?: () => void;
     /** Prelaz u Proizvodnju s predodabranim proizvodima (isti mehanizam kao iz Projekata). */
     onCreateWorkOrder?: (projectId: string, projectName: string, products: { productId: string; productName: string; quantity: number }[]) => void;
+    /** Učitavanje pune ponude za editor — podrazumijevano iz baze; /offer-editor-preview daje izmišljenu. */
+    loadOffer?: (offerId: string) => Promise<Offer | null>;
+    /** Računi projekta (zaključavanje fakturisane ponude) — podrazumijevano iz baze. */
+    loadProjectInvoices?: (projectId: string) => Promise<{ Status: string }[]>;
 }
 
-export default function OffersTab({ offers, projects, onRefresh, showToast, onNavigateToProject, autoEditOfferId, autoScrollProductId, onClearAutoEdit, onCreateWorkOrder }: OffersTabProps) {
+export default function OffersTab({ offers, projects, onRefresh, showToast, onNavigateToProject, autoEditOfferId, autoScrollProductId, onClearAutoEdit, onCreateWorkOrder, loadOffer, loadProjectInvoices }: OffersTabProps) {
     const { organizationId } = useData();
     const gi = useGoogleIntegration();
     const isMobile = useIsMobile();
@@ -318,9 +334,12 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
     const toKM = (eur: number) => eur * EUR_RATE;
     /** Format an amount (always stored in KM) for display in the given currency */
     const formatPrice = (amount: number, currency: 'KM' | 'EUR' = 'KM') => {
-        if (currency === 'EUR') return toEUR(amount).toFixed(2) + ' €';
+        if (currency === 'EUR') return formatAmount(toEUR(amount)) + ' €';
         return formatCurrency(amount);
     };
+
+    // Imenik klijenata (lib/clients.ts) — „Drugi klijent" na ponudi nudi postojeće.
+    const clientDirectory = useMemo(() => buildClientDirectory(projects, offers), [projects, offers]);
 
     // Get selected project
     const selectedProject = useMemo(() => {
@@ -356,8 +375,13 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
             .replace(/đ/g, 'd');
     }
 
+    /** „15.818,00" — iznos bez valute (tabela stavki; valuta piše u zaglavlju). */
+    function formatAmount(amount: number): string {
+        return (amount || 0).toLocaleString('hr-HR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
     function formatCurrency(amount: number): string {
-        return (amount || 0).toFixed(2) + ' KM';
+        return formatAmount(amount) + ' KM';
     }
 
     function formatDate(dateString: string): string {
@@ -460,6 +484,36 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
         const updated = [...offerProducts];
         updated[index].included = included;
         setOfferProducts(updated);
+    }
+
+    /** Izmjena jedne stavke bez mutiranja postojećeg objekta. */
+    function patchProduct(index: number, patch: Partial<OfferProductState>) {
+        setOfferProducts(prev => prev.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+    }
+
+    /** „Drugi klijent" ↔ „Vrati klijenta projekta"; pri uključivanju polja kreću od klijenta projekta. */
+    function toggleClientOverride() {
+        if (!clientOverride && selectedProject) {
+            setOverrideClientName(selectedProject.Client_Name || '');
+            setOverrideClientPhone(selectedProject.Client_Phone || '');
+            setOverrideClientEmail(selectedProject.Client_Email || '');
+            setOverrideClientAddress(selectedProject.Address || '');
+            setOverrideClientType(selectedProject.Client_Type || 'fizicko');
+            setOverrideClientIdNumber(selectedProject.Client_ID_Number || '');
+            setOverrideClientPdvNumber(selectedProject.Client_PDV_Number || '');
+        }
+        setClientOverride(!clientOverride);
+    }
+
+    /** Izabran postojeći klijent iz imenika — popuni sva polja klijenta na ponudi. */
+    function pickOverrideClient(c: ClientRecord) {
+        setOverrideClientName(c.name);
+        setOverrideClientPhone(c.phone);
+        setOverrideClientEmail(c.email);
+        setOverrideClientAddress(c.address);
+        setOverrideClientType(c.type);
+        setOverrideClientIdNumber(c.idNumber);
+        setOverrideClientPdvNumber(c.pdvNumber);
     }
 
     function updateProductMargin(index: number, margin: number) {
@@ -593,6 +647,24 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
         const total = baseTotal + pdvAmount;
 
         return { subtotal, grossSubtotal, itemDiscount, transport, discount, pdvAmount, total };
+    }
+
+    /**
+     * Planirani troškovi i profit ponude (samo uključene stavke, svaki × količina).
+     * Rad = radnici × dani × dnevnica; dani su po komadu, pa su ukupni dani Σ dani × količina.
+     * Profit = marža NAKON rabata (rabat se odbija od marže).
+     */
+    function offerEconomics() {
+        const inc = offerProducts.filter(p => p.included);
+        const q = (p: OfferProductState) => p.Quantity || 1;
+        return {
+            includedCount: inc.length,
+            material: inc.reduce((s, p) => s + (p.Material_Cost || 0) * q(p), 0),
+            services: inc.reduce((s, p) => s + (p.extras || []).reduce((a, e) => a + (e.total || 0), 0) * q(p), 0),
+            labor: inc.reduce((s, p) => s + (p.laborWorkers || 0) * (p.laborDays || 0) * (p.laborDailyRate || 0) * q(p), 0),
+            profit: inc.reduce((s, p) => s + effectiveMarginPerUnit(p) * q(p), 0),
+            work: offerWorkDays(inc.map(p => ({ days: p.laborDays, quantity: p.Quantity, workers: p.laborWorkers }))),
+        };
     }
 
     // ============================================
@@ -966,8 +1038,8 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
 
         // Load full offer with products
         const [fullOffer, projectInvoices] = await Promise.all([
-            getOffer(offer.Offer_ID, organizationId!),
-            getInvoicesForProject(offer.Project_ID, organizationId!),
+            loadOffer ? loadOffer(offer.Offer_ID) : getOffer(offer.Offer_ID, organizationId!),
+            loadProjectInvoices ? loadProjectInvoices(offer.Project_ID) : getInvoicesForProject(offer.Project_ID, organizationId!),
         ]);
         setModalLoading(false);
         // Izdat završni račun → cijela ponuda zaključana (izmjena samo kroz Revidiraj + storno računa).
@@ -1211,6 +1283,7 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
     }
 
     const totals = calculateOfferTotals();
+    const economics = offerEconomics();
 
     const EXTRA_OPTIONS = [
         'LED instalacija',
@@ -1488,90 +1561,58 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
                 );
             })()}
 
-            {/* Create/Edit Offer Modal */}
+            {/* Create/Edit Offer Modal — redizajn 12/2026 (components/tabs/OfferEditor.css):
+                jedna kolona s istim rubovima, stavke preko cijele širine (bez uskog desnog panela),
+                uslovi + obračun + ekonomija ispod stavki, ukupno i profit stalno u podnožju.
+                Uži prostor (laptop s menijem, tablet, telefon) — stavke postaju kartice (container query). */}
             <Modal
                 isOpen={createModal}
                 onClose={handleCloseOfferModal}
-                title={isEditMode ? (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-                        <span>Uredi Ponudu: {currentOffer?.Offer_Number || ''}</span>
-                        {offerProducts.length > 0 && (() => {
-                            const totals = calculateOfferTotals();
-                            const inc = offerProducts.filter(p => p.included);
-                            // Marža nakon rabata (rabat se odbija od marže) — pa profit chip prati rabat.
-                            const profit = inc.reduce((sum, p) => sum + effectiveMarginPerUnit(p) * (p.Quantity || 1), 0);
-                            // Planirani TROŠKOVI iz ponude (svaki × količina) + broj radnih dana.
-                            const materialTotal = inc.reduce((s, p) => s + (p.Material_Cost || 0) * (p.Quantity || 1), 0);
-                            const uslugeTotal = inc.reduce((s, p) => s + (p.extras || []).reduce((a, e) => a + (e.total || 0), 0) * (p.Quantity || 1), 0);
-                            // Trošak rada = radnici × dani × dnevnica × količina; dani su po komadu,
-                            // pa je ukupno potrebnih dana Σ dani × količina (i radnik-dana uz radnike).
-                            const plannedLabor = inc.reduce((s, p) => s + (p.laborWorkers || 0) * (p.laborDays || 0) * (p.laborDailyRate || 0) * (p.Quantity || 1), 0);
-                            const work = offerWorkDays(inc.map(p => ({ days: p.laborDays, quantity: p.Quantity, workers: p.laborWorkers })));
-                            const km = (n: number) => n.toLocaleString('bs-BA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                            const costChip: import('react').CSSProperties = {
-                                display: 'inline-flex', alignItems: 'center', gap: '4px',
-                                background: 'var(--bg-secondary, #f0f4f8)', borderRadius: '8px',
-                                padding: '4px 10px', fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary, #555)',
-                            };
-                            return (
-                                <>
-                                    <span style={costChip} title="Prodajna vrijednost (subtotal)">
-                                        <span className="material-icons-round" style={{ fontSize: '16px', color: 'var(--accent, #0066cc)' }}>receipt_long</span>
-                                        {km(totals.subtotal)} KM
-                                    </span>
-                                    <span style={costChip} title="Planirani trošak materijala">
-                                        <span className="material-icons-round" style={{ fontSize: '16px', color: '#64748b' }}>inventory_2</span>
-                                        Materijal {km(materialTotal)} KM
-                                    </span>
-                                    <span style={costChip} title="Planirani trošak usluga (kolona Usluge iz ponude)">
-                                        <span className="material-icons-round" style={{ fontSize: '16px', color: '#0891b2' }}>build</span>
-                                        Usluge {km(uslugeTotal)} KM
-                                    </span>
-                                    <span style={costChip} title={`Planirani trošak rada = radnici × dani × dnevnica × količina. Dani su po komadu: ukupno ${formatDays(work.days)} dana (Σ dani × količina), ${formatDays(work.workerDays)} radnik-dana.`}>
-                                        <span className="material-icons-round" style={{ fontSize: '16px', color: '#d97706' }}>engineering</span>
-                                        Rad {km(plannedLabor)} KM · {formatDays(work.days)} {work.days === 1 ? 'dan' : 'dana'}
-                                    </span>
-                                    <span style={{
-                                        display: 'inline-flex', alignItems: 'center', gap: '4px',
-                                        background: profit >= 0 ? 'rgba(52,199,89,0.1)' : 'rgba(255,59,48,0.1)',
-                                        borderRadius: '8px', padding: '4px 10px', fontSize: '13px', fontWeight: 500,
-                                        color: profit >= 0 ? '#34c759' : '#ff3b30'
-                                    }} title="Marža (profit) = prodajna − materijal − usluge − rad">
-                                        <span className="material-icons-round" style={{ fontSize: '16px' }}>trending_up</span>
-                                        {km(profit)} KM
-                                    </span>
-                                </>
-                            );
-                        })()}
+                className="oe-modal"
+                title={
+                    <span className="oe-title">
+                        <span>{isEditMode ? 'Ponuda' : 'Nova ponuda'}</span>
+                        {isEditMode && currentOffer?.Offer_Number && <span className="oe-title-num">{currentOffer.Offer_Number}</span>}
+                        {isEditMode && currentOffer?.Status && (
+                            <span className={`oe-status oe-status-${OFFER_STATUS_TONE[currentOffer.Status] || 'draft'}`}>{currentOffer.Status}</span>
+                        )}
                     </span>
-                ) : 'Nova ponuda'}
+                }
                 // Dok projekat nije izabran prozor ima samo dva polja — mali, bez praznog platna.
                 size={!isEditMode && !selectedProjectId ? 'large' : 'xl'}
                 footer={
-                    <>
-                        <button className="btn btn-secondary" onClick={handleCloseOfferModal}>Otkaži</button>
-                        <button
-                            className="glass-btn glass-btn-primary"
-                            onClick={handleSaveOffer}
-                            disabled={isSaving || !selectedProjectId || offerProducts.filter(p => p.included).length === 0 || invoiceIssuedLock}
-                            title={invoiceIssuedLock ? 'Izdat je završni račun — izmjena samo kroz storniranje ili Revidiraj' : undefined}
-                        >
-                            {isSaving ? 'Spremanje...' : invoiceIssuedLock ? '🔒 Fakturisano' : (isEditMode ? (offerProducts.some(p => p.locked) ? 'Sačuvaj (otključane stavke)' : 'Ažuriraj Ponudu') : 'Sačuvaj Ponudu')}
-                        </button>
-                    </>
+                    <div className="oe-footer">
+                        {offerProducts.length > 0 && !modalLoading && (
+                            <div className="oe-footer-sum">
+                                <span className="oe-footer-label">{includePDV ? 'Ukupno s PDV-om' : 'Ukupno'}</span>
+                                <span className="oe-footer-total">{formatPrice(totals.total, offerCurrency)}</span>
+                                <span className={`oe-footer-profit${economics.profit < 0 ? ' is-neg' : ''}`} title="Marža nakon rabata = prodajna − materijal − usluge − rad">
+                                    Profit {formatPrice(economics.profit, offerCurrency)}
+                                </span>
+                            </div>
+                        )}
+                        <div className="oe-footer-actions">
+                            <button className="btn btn-secondary oe-cancel" onClick={handleCloseOfferModal}>Otkaži</button>
+                            <button
+                                className="glass-btn glass-btn-primary"
+                                onClick={handleSaveOffer}
+                                disabled={isSaving || !selectedProjectId || offerProducts.filter(p => p.included).length === 0 || invoiceIssuedLock}
+                                title={invoiceIssuedLock ? 'Izdat je završni račun — izmjena samo kroz storniranje ili Revidiraj' : undefined}
+                            >
+                                {isSaving ? 'Spremanje…' : invoiceIssuedLock ? 'Fakturisano' : (isEditMode ? (offerProducts.some(p => p.locked) ? 'Sačuvaj otključane stavke' : 'Sačuvaj izmjene') : 'Sačuvaj ponudu')}
+                            </button>
+                        </div>
+                    </div>
                 }
             >
                 {modalLoading && isEditMode ? (
-                    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '60px' }}>
-                        <div style={{ textAlign: 'center' }}>
-                            <span className="material-icons-round" style={{ fontSize: '48px', color: 'var(--accent)', animation: 'spin 1s linear infinite' }}>sync</span>
-                            <p style={{ marginTop: '16px', color: 'var(--text-secondary)' }}>Učitavanje ponude...</p>
-                        </div>
+                    <div className="oe-loading">
+                        <span className="material-icons-round" aria-hidden="true">sync</span>
+                        <p>Učitavanje ponude…</p>
                     </div>
                 ) : (
-                    <div className="offer-form">
-                        {/* Zaključana ponuda (poslana/prihvaćena): informativni baner o zaključanim
-                            redovima (zaštita cijene ka klijentu). Zaključavanje je PO REDU — prazni
+                    <div className="oe">
+                        {/* Zaključana ponuda (poslana/prihvaćena): zaključavanje je PO REDU — prazni
                             (nedefinisani) redovi se i dalje mogu dopuniti i sačuvati bez otključavanja. */}
                         {editLocked && currentOffer && offerProducts.some(p => p.locked) && (() => {
                             const changes = offerPriceChanges(currentOffer, allProducts);
@@ -1579,57 +1620,55 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
                             const lockedCount = offerProducts.filter(p => p.locked).length;
                             const unlockedCount = offerProducts.length - lockedCount;
                             return (
-                                <div className="offer-lock-banner">
-                                    <div className="offer-lock-banner-text">
-                                        <span className="material-icons-round">lock</span>
-                                        <div>
-                                            {invoiceIssuedLock ? (
-                                                <strong>Izdat je završni račun — cijela ponuda je zaključana.</strong>
-                                            ) : (
-                                                <strong>Ponuda je {isAccepted ? 'prihvaćena' : 'poslana'} — {lockedCount} {lockedCount === 1 ? 'stavka' : 'stavke/i'} zaključano.</strong>
-                                            )}
-                                            <span> {invoiceIssuedLock
-                                                ? 'Izmjene samo kroz storniranje računa ili „Revidiraj".'
-                                                : `Cijene poslane klijentu se ne mijenjaju slučajno — izmjena samo kroz „Revidiraj".${unlockedCount > 0 ? ` Preostalih ${unlockedCount} ${unlockedCount === 1 ? 'stavka se' : 'stavke/i se'} može slobodno dopuniti i sačuvati.` : ''}`}
-                                            </span>
-                                            {changes.length > 0 && (
-                                                <span className="offer-lock-stale">
-                                                    {' '}Cijene materijala su se u međuvremenu promijenile za {changes.length} {changes.length === 1 ? 'proizvod' : 'proizvoda'}
-                                                    {' '}(npr. {changes[0].name}: {changes[0].snapshot.toFixed(2)} → {changes[0].current.toFixed(2)} KM).
-                                                </span>
-                                            )}
-                                        </div>
-                                    </div>
-                                    <div className="offer-lock-banner-actions">
-                                        {currentOffer && (
-                                            <button type="button" className="btn btn-secondary" onClick={() => { const off = currentOffer; handleCloseOfferModal(); handleReviseOffer(off); }} title="Napravi novu verziju (original ostaje netaknut) — jedini način da se zaključane cijene promijene">
-                                                <span className="material-icons-round" style={{ fontSize: 16 }}>content_copy</span> Revidiraj
-                                            </button>
-                                        )}
+                                <div className="oe-banner" role="status">
+                                    <span className="material-icons-round oe-banner-icon" aria-hidden="true">lock</span>
+                                    <div className="oe-banner-text">
+                                        <strong>
+                                            {invoiceIssuedLock
+                                                ? 'Izdat je završni račun — cijela ponuda je zaključana.'
+                                                : `Ponuda je ${isAccepted ? 'prihvaćena' : 'poslana'} — ${lockedCount} ${lockedCount === 1 ? 'stavka je zaključana' : 'stavki je zaključano'}.`}
+                                        </strong>
+                                        <span>
+                                            {invoiceIssuedLock
+                                                ? ' Izmjene samo kroz storniranje računa ili „Revidiraj".'
+                                                : ` Cijene poslane klijentu mijenjaju se samo kroz „Revidiraj".${unlockedCount > 0 ? ` Ostale stavke (${unlockedCount}) možeš dopuniti i sačuvati.` : ''}`}
+                                        </span>
                                         {changes.length > 0 && (
-                                            <button type="button" className="btn btn-primary" onClick={refreshAllMaterialCosts} title="Ažuriraj cijene materijala na trenutne (samo za otključane stavke)">
-                                                <span className="material-icons-round" style={{ fontSize: 16 }}>price_change</span> Ažuriraj cijene
+                                            <span className="oe-banner-warn">
+                                                {' '}Cijena materijala se u međuvremenu promijenila za {changes.length} {changes.length === 1 ? 'proizvod' : 'proizvoda'}
+                                                {' '}(npr. {changes[0].name}: {formatCurrency(changes[0].snapshot)} → {formatCurrency(changes[0].current)}).
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="oe-banner-actions">
+                                        <button type="button" className="oe-btn-secondary" onClick={() => { const off = currentOffer; handleCloseOfferModal(); handleReviseOffer(off); }} title="Napravi novu verziju (original ostaje netaknut) — jedini način da se zaključane cijene promijene">
+                                            <span className="material-icons-round" aria-hidden="true">content_copy</span>Revidiraj
+                                        </button>
+                                        {changes.length > 0 && (
+                                            <button type="button" className="oe-btn-secondary" onClick={refreshAllMaterialCosts} title="Ažuriraj cijene materijala na trenutne (samo za otključane stavke)">
+                                                <span className="material-icons-round" aria-hidden="true">price_change</span>Ažuriraj cijene
                                             </button>
                                         )}
                                     </div>
                                 </div>
                             );
                         })()}
-                        {/* Left Column */}
-                        <div className="offer-form-left">
-                            {/* Offer Name + Project Selector Row */}
-                            <div className="offer-top-row">
-                                <div className="offer-name-field">
-                                    <label>Naziv ponude</label>
+
+                        {/* ── OSNOVNO: naziv, projekat, klijent ── */}
+                        <section className="oe-basics" aria-label="Osnovno">
+                            <div className="oe-basics-row">
+                                <label className="oe-field">
+                                    <span className="oe-label">Naziv ponude</span>
                                     <input
                                         type="text"
+                                        className="oe-input"
                                         value={offerName}
                                         onChange={(e) => setOfferName(e.target.value)}
-                                        placeholder="npr. Kuhinja Perić, Dnevni boravak..."
+                                        placeholder="npr. Kuhinja Perić, Dnevni boravak…"
                                     />
-                                </div>
-                                <div className="offer-project-select">
-                                    <label>Projekat</label>
+                                </label>
+                                <div className="oe-field">
+                                    <span className="oe-label">Projekat</span>
                                     {/* Pretraga bez obzira na redoslijed riječi, kvačice, crtice i razmake;
                                         arhivirani projekti se ne nude (osim već izabranog). */}
                                     <SearchableSelect
@@ -1646,572 +1685,412 @@ export default function OffersTab({ offers, projects, onRefresh, showToast, onNa
                                 </div>
                             </div>
 
-                            {/* Client Info */}
-                            {selectedProject && (
-                                <div className="offer-client-info" style={{ flexDirection: 'column', gap: '12px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', width: '100%' }}>
-                                        <div className="client-avatar" style={{ background: clientOverride ? 'linear-gradient(135deg, #7c3aed, #a78bfa)' : undefined }}>
-                                            {(clientOverride ? overrideClientName : selectedProject.Client_Name)?.charAt(0).toUpperCase() || '?'}
+                            {selectedProject && (() => {
+                                const name = clientOverride ? (overrideClientName || 'Novi klijent') : selectedProject.Client_Name;
+                                const meta = clientOverride
+                                    ? [overrideClientAddress, overrideClientPhone, overrideClientEmail, overrideClientType === 'pravno' && overrideClientIdNumber ? `JIB ${overrideClientIdNumber}` : '']
+                                    : [selectedProject.Address, selectedProject.Client_Phone, selectedProject.Client_Email, selectedProject.Client_Type === 'pravno' && selectedProject.Client_ID_Number ? `JIB ${selectedProject.Client_ID_Number}` : ''];
+                                const metaText = meta.filter(Boolean).join(' · ');
+                                return (
+                                    <div className={`oe-client${clientOverride ? ' is-override' : ''}`}>
+                                        <div className="oe-client-row">
+                                            <span className="oe-avatar" aria-hidden="true">{(name || '?').charAt(0).toUpperCase()}</span>
+                                            <div className="oe-client-text">
+                                                <div className="oe-client-name">
+                                                    <span>{name}</span>
+                                                    {clientOverride && <span className="oe-tag">Drugi klijent na ovoj ponudi</span>}
+                                                </div>
+                                                <div className="oe-client-meta">{metaText || 'Bez adrese i kontakta'}</div>
+                                            </div>
+                                            <button type="button" className="oe-btn-quiet" onClick={toggleClientOverride}>
+                                                <span className="material-icons-round" aria-hidden="true">{clientOverride ? 'undo' : 'swap_horiz'}</span>
+                                                {clientOverride ? 'Vrati klijenta projekta' : 'Drugi klijent'}
+                                            </button>
                                         </div>
-                                        <div className="client-details" style={{ flex: 1 }}>
-                                            <div className="client-name">
-                                                {clientOverride ? overrideClientName || 'Novi klijent' : selectedProject.Client_Name}
-                                                {clientOverride && (
-                                                    <span style={{ fontSize: '11px', marginLeft: '8px', padding: '2px 8px', borderRadius: '6px', background: 'rgba(124, 58, 237, 0.1)', color: '#7c3aed', fontWeight: 600 }}>Override</span>
+
+                                        {clientOverride && (
+                                            <div className="oe-client-form">
+                                                <div className="oe-field oe-span-all">
+                                                    <span className="oe-label">Klijent na ponudi *</span>
+                                                    <ClientPicker
+                                                        value={overrideClientName}
+                                                        onChange={setOverrideClientName}
+                                                        onPick={pickOverrideClient}
+                                                        directory={clientDirectory}
+                                                    />
+                                                </div>
+                                                <label className="oe-field">
+                                                    <span className="oe-label">Adresa</span>
+                                                    <input type="text" className="oe-input" value={overrideClientAddress} onChange={(e) => setOverrideClientAddress(e.target.value)} placeholder="Ulica i broj, grad" />
+                                                </label>
+                                                <label className="oe-field">
+                                                    <span className="oe-label">Telefon</span>
+                                                    <input type="tel" className="oe-input" value={overrideClientPhone} onChange={(e) => setOverrideClientPhone(e.target.value)} placeholder="+387…" />
+                                                </label>
+                                                <label className="oe-field">
+                                                    <span className="oe-label">Email</span>
+                                                    <input type="email" className="oe-input" value={overrideClientEmail} onChange={(e) => setOverrideClientEmail(e.target.value)} placeholder="ime@primjer.ba" />
+                                                </label>
+                                                <div className="oe-field">
+                                                    <span className="oe-label">Tip klijenta</span>
+                                                    <div className="oe-seg" role="group" aria-label="Tip klijenta">
+                                                        <button type="button" aria-pressed={overrideClientType === 'fizicko'} onClick={() => setOverrideClientType('fizicko')}>Fizičko lice</button>
+                                                        <button type="button" aria-pressed={overrideClientType === 'pravno'} onClick={() => setOverrideClientType('pravno')}>Pravno lice</button>
+                                                    </div>
+                                                </div>
+                                                {overrideClientType === 'pravno' && (
+                                                    <>
+                                                        <label className="oe-field">
+                                                            <span className="oe-label">ID broj (JIB)</span>
+                                                            <input type="text" className="oe-input" value={overrideClientIdNumber} onChange={(e) => setOverrideClientIdNumber(e.target.value)} placeholder="4200000000000" />
+                                                        </label>
+                                                        <label className="oe-field">
+                                                            <span className="oe-label">PDV broj</span>
+                                                            <input type="text" className="oe-input" value={overrideClientPdvNumber} onChange={(e) => setOverrideClientPdvNumber(e.target.value)} placeholder="200000000000" />
+                                                        </label>
+                                                    </>
                                                 )}
                                             </div>
-                                            <div className="client-address">{clientOverride ? (overrideClientAddress || 'Adresa nije unesena') : (selectedProject.Address || 'Adresa nije unesena')}</div>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            className={`glass-btn ${clientOverride ? 'glass-btn-primary' : ''}`}
-                                            onClick={() => {
-                                                if (!clientOverride) {
-                                                    // Pre-fill with project data
-                                                    setOverrideClientName(selectedProject.Client_Name || '');
-                                                    setOverrideClientPhone(selectedProject.Client_Phone || '');
-                                                    setOverrideClientEmail(selectedProject.Client_Email || '');
-                                                    setOverrideClientAddress(selectedProject.Address || '');
-                                                    setOverrideClientType(selectedProject.Client_Type || 'fizicko');
-                                                    setOverrideClientIdNumber(selectedProject.Client_ID_Number || '');
-                                                    setOverrideClientPdvNumber(selectedProject.Client_PDV_Number || '');
-                                                }
-                                                setClientOverride(!clientOverride);
-                                            }}
-                                            style={{ fontSize: '12px', padding: '6px 12px', whiteSpace: 'nowrap' }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: '16px' }}>{clientOverride ? 'person_off' : 'swap_horiz'}</span>
-                                            {clientOverride ? 'Vrati' : 'Zamijeni'}
-                                        </button>
+                                        )}
                                     </div>
+                                );
+                            })()}
+                        </section>
 
-                                    {/* Override Fields */}
-                                    {clientOverride && (
-                                        <div style={{
-                                            width: '100%',
-                                            padding: '16px',
-                                            background: 'var(--bg-secondary)',
-                                            borderRadius: '10px',
-                                            border: '1px solid var(--border-light)',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: '10px',
-                                            animation: 'fadeIn 0.2s ease'
-                                        }}>
-                                            {/* Pick existing client from projects */}
-                                            <div>
-                                                <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px', display: 'block' }}>Izaberi postojećeg klijenta</label>
-                                                <select
-                                                    style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer' }}
-                                                    value=""
-                                                    onChange={(e) => {
-                                                        const proj = projects.find(p => p.Project_ID === e.target.value);
-                                                        if (proj) {
-                                                            setOverrideClientName(proj.Client_Name || '');
-                                                            setOverrideClientPhone(proj.Client_Phone || '');
-                                                            setOverrideClientEmail(proj.Client_Email || '');
-                                                            setOverrideClientAddress(proj.Address || '');
-                                                            setOverrideClientType(proj.Client_Type || 'fizicko');
-                                                            setOverrideClientIdNumber(proj.Client_ID_Number || '');
-                                                            setOverrideClientPdvNumber(proj.Client_PDV_Number || '');
-                                                        }
-                                                    }}
-                                                >
-                                                    <option value="">— Izaberi klijenta iz baze —</option>
-                                                    {(() => {
-                                                        // Deduplicate clients by name
-                                                        const seen = new Set<string>();
-                                                        return projects
-                                                            .filter(p => {
-                                                                if (!p.Client_Name || seen.has(p.Client_Name)) return false;
-                                                                seen.add(p.Client_Name);
-                                                                return true;
-                                                            })
-                                                            .sort((a, b) => (a.Client_Name || '').localeCompare(b.Client_Name || '', 'hr'))
-                                                            .map(p => (
-                                                                <option key={p.Project_ID} value={p.Project_ID}>
-                                                                    {p.Client_Name}{p.Client_Type === 'pravno' ? ' (Pravno)' : ''}
-                                                                </option>
-                                                            ));
-                                                    })()}
-                                                </select>
-                                            </div>
-                                            <div style={{ borderBottom: '1px solid var(--border-light)', margin: '2px 0' }} />
-                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                                <div>
-                                                    <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px', display: 'block' }}>Ime klijenta *</label>
-                                                    <input type="text" value={overrideClientName} onChange={(e) => setOverrideClientName(e.target.value)} placeholder="Ime i prezime / Naziv firme" style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)' }} />
-                                                </div>
-                                                <div>
-                                                    <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px', display: 'block' }}>Adresa</label>
-                                                    <input type="text" value={overrideClientAddress} onChange={(e) => setOverrideClientAddress(e.target.value)} placeholder="Adresa" style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)' }} />
-                                                </div>
-                                            </div>
-                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                                <div>
-                                                    <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px', display: 'block' }}>Telefon</label>
-                                                    <input type="tel" value={overrideClientPhone} onChange={(e) => setOverrideClientPhone(e.target.value)} placeholder="+387..." style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)' }} />
-                                                </div>
-                                                <div>
-                                                    <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px', display: 'block' }}>Email</label>
-                                                    <input type="email" value={overrideClientEmail} onChange={(e) => setOverrideClientEmail(e.target.value)} placeholder="email@..." style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)' }} />
-                                                </div>
-                                            </div>
-                                            <div>
-                                                <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px', display: 'block' }}>Tip klijenta</label>
-                                                <div style={{ display: 'flex', gap: '8px' }}>
-                                                    <button type="button" onClick={() => setOverrideClientType('fizicko')} style={{
-                                                        flex: 1, padding: '7px 10px', fontSize: '12px', fontWeight: 600, borderRadius: '8px', border: '1.5px solid', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', transition: 'all 0.2s',
-                                                        borderColor: overrideClientType === 'fizicko' ? '#2563eb' : 'var(--border)',
-                                                        background: overrideClientType === 'fizicko' ? '#dbeafe' : 'var(--surface)',
-                                                        color: overrideClientType === 'fizicko' ? '#2563eb' : 'var(--text-secondary)'
-                                                    }}>
-                                                        <span className="material-icons-round" style={{ fontSize: '15px' }}>person</span>Fizičko
-                                                    </button>
-                                                    <button type="button" onClick={() => setOverrideClientType('pravno')} style={{
-                                                        flex: 1, padding: '7px 10px', fontSize: '12px', fontWeight: 600, borderRadius: '8px', border: '1.5px solid', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', transition: 'all 0.2s',
-                                                        borderColor: overrideClientType === 'pravno' ? '#7c3aed' : 'var(--border)',
-                                                        background: overrideClientType === 'pravno' ? '#ede9fe' : 'var(--surface)',
-                                                        color: overrideClientType === 'pravno' ? '#7c3aed' : 'var(--text-secondary)'
-                                                    }}>
-                                                        <span className="material-icons-round" style={{ fontSize: '15px' }}>business</span>Pravno
-                                                    </button>
-                                                </div>
-                                            </div>
-                                            {overrideClientType === 'pravno' && (
-                                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                                    <div>
-                                                        <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px', display: 'block' }}>ID broj (JIB)</label>
-                                                        <input type="text" value={overrideClientIdNumber} onChange={(e) => setOverrideClientIdNumber(e.target.value)} placeholder="4200000000000" style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)' }} />
-                                                    </div>
-                                                    <div>
-                                                        <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px', display: 'block' }}>PDV broj</label>
-                                                        <input type="text" value={overrideClientPdvNumber} onChange={(e) => setOverrideClientPdvNumber(e.target.value)} placeholder="200000000000" style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)' }} />
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            {/* Products */}
-                            {offerProducts.length > 0 && (
-                                <div className="offer-products-list">
-                                    <div className="offer-products-header">
-                                        <h3>Proizvodi</h3>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                            <label className="rabat-toggle" title="Uključi/isključi kolonu rabata (popust ili doplata po stavci)">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={rabatEnabled}
-                                                    onChange={(e) => toggleRabat(e.target.checked)}
-                                                />
-                                                <span>Rabat po stavci</span>
-                                            </label>
-                                            <span className="count">{offerProducts.filter(p => p.included).length} od {offerProducts.length}</span>
-                                        </div>
-                                    </div>
-
-                                    {rabatEnabled && (
-                                        <div className="rabat-bar">
-                                            <div className="rabat-bar-left">
-                                                <span className="material-icons-round">sell</span>
-                                                <span className="rabat-bar-title">Rabat za sve stavke</span>
-                                                <div className="rabat-bulk-input">
-                                                    <input
-                                                        type="number"
-                                                        value={bulkDiscount === 0 ? '' : bulkDiscount}
-                                                        onChange={(e) => setBulkDiscount(parseFloat(e.target.value) || 0)}
-                                                        placeholder="0"
-                                                        step="1"
-                                                    />
-                                                    <span>%</span>
-                                                </div>
-                                                <button type="button" className="rabat-apply-btn" onClick={applyBulkDiscount}>
-                                                    Primijeni na sve
-                                                </button>
-                                            </div>
-                                            <label className="rabat-print-toggle" title="Prikaži razradu rabata (Cijena → Rabat → Nova cijena) na štampanoj/PDF ponudi">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={showItemDiscounts}
-                                                    onChange={(e) => setShowItemDiscounts(e.target.checked)}
-                                                />
-                                                <span>Prikaži na ponudi (štampa)</span>
-                                            </label>
-                                        </div>
-                                    )}
-
-                                    <div className="table-responsive" style={{ overflowX: 'auto', border: '1px solid var(--border-light)', borderRadius: '8px' }}>
-                                        <table className="offer-spreadsheet">
-                                            <thead>
-                                                <tr>
-                                                    <th style={{ width: '50px', textAlign: 'center' }}>Uklj.</th>
-                                                    <th>Naziv proizvoda</th>
-                                                    <th style={{ width: '110px' }}>
-                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                            Materijal
-                                                            {isEditMode && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={refreshAllMaterialCosts}
-                                                                    title="Osvježi cijene materijala otključanih proizvoda iz projekta"
-                                                                    className="refresh-btn"
-                                                                    style={{ textTransform: 'none' }}
-                                                                >
-                                                                    <span className="material-icons-round">refresh</span>
-                                                                </button>
-                                                            )}
-                                                        </span>
-                                                    </th>
-                                                    <th style={{ width: '100px', textAlign: 'center' }}>Radnici</th>
-                                                    <th style={{ width: '100px', textAlign: 'center' }}>Dani</th>
-                                                    <th style={{ width: '120px', textAlign: 'right' }}>Dnevnica</th>
-                                                    <th style={{ width: '120px', textAlign: 'right' }}>Usluge</th>
-                                                    <th style={{ width: '130px', textAlign: 'right' }}>Marža</th>
-                                                    <th style={{ width: '130px', textAlign: 'right' }}>Cijena/kom</th>
-                                                    {rabatEnabled && <th style={{ width: '90px', textAlign: 'right' }} title="Popust (+) ili doplata (−) u %">Rabat %</th>}
-                                                    {rabatEnabled && <th style={{ width: '120px', textAlign: 'right' }}>Nova cijena</th>}
-                                                    <th style={{ width: '140px', textAlign: 'right' }}>Ukupno</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {offerProducts.map((product, index) => {
-                                                    const materialCost = product.Material_Cost || 0;
-                                                    const laborTotal = (product.laborWorkers || 0) * (product.laborDays || 0) * (product.laborDailyRate || 0);
-                                                    const extrasTotal = (product.extras || []).reduce((sum, e) => sum + (e.total || 0), 0);
-                                                    const unitPrice = materialCost + (product.margin || 0) + extrasTotal + laborTotal;
-                                                    const netUnit = unitPrice * (1 - (product.discountPercent || 0) / 100);
-
-                                                    return (
-                                                        <tr key={product.Product_ID} className={`${product.included ? 'included' : 'excluded'}${product.locked ? ' offer-row-locked' : ''}`}>
-                                                            <td className="text-center" style={{ textAlign: 'center' }}>
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={product.included}
-                                                                    onChange={(e) => toggleProductIncluded(index, e.target.checked)}
-                                                                    disabled={product.locked}
-                                                                    className="modern-checkbox"
-                                                                />
-                                                            </td>
-                                                            <td>
-                                                                <div className="product-name-cell">
-                                                                    <div className="p-title-row">
-                                                                        {product.locked && (
-                                                                            <span className="material-icons-round" style={{ fontSize: 15, color: 'var(--text-secondary, #64748b)' }} title="Stavka ima cijenu u poslanoj/prihvaćenoj ponudi — izmjena samo kroz Revidiraj">lock</span>
-                                                                        )}
-                                                                        <span className="p-name">{product.Product_Name}</span>
-                                                                        {onNavigateToProject && selectedProjectId && (
-                                                                            <button
-                                                                                type="button"
-                                                                                className="p-link-btn"
-                                                                                onClick={(e) => {
-                                                                                    e.stopPropagation();
-                                                                                    handleNavigateToProjectFromOffer(selectedProjectId, product.Product_ID, currentOffer?.Offer_ID);
-                                                                                }}
-                                                                                title="Otvori u projektu"
-                                                                            >
-                                                                                <span className="material-icons-round">open_in_new</span>
-                                                                            </button>
-                                                                        )}
-                                                                    </div>
-                                                                    <div className="p-meta">
-                                                                        {product.Width && product.Height && product.Depth ? `${product.Width}×${product.Height}×${product.Depth}mm • ` : ''}
-                                                                        Kol: <strong>{product.Quantity}</strong>
-                                                                    </div>
-                                                                </div>
-                                                            </td>
-                                                            <td className="readonly-cell">
-                                                                <div className="val-flex">
-                                                                    <span>{formatCurrency(product.Material_Cost)}</span>
-                                                                    {isEditMode && !product.locked && (
-                                                                        <button type="button" onClick={(e) => { e.stopPropagation(); refreshMaterialCost(index); }} title="Osviježi cijenu iz projekta" className="refresh-btn">
-                                                                            <span className="material-icons-round">refresh</span>
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-                                                            </td>
-                                                            <td className="input-cell" style={{ background: 'rgba(0, 113, 227, 0.02)' }}>
-                                                                <input
-                                                                    type="number"
-                                                                    className="sheet-input text-center"
-                                                                    style={{ fontWeight: 600, fontSize: '13px', color: 'var(--text-primary)' }}
-                                                                    value={product.laborWorkers === 0 ? '' : (product.laborWorkers || '')}
-                                                                    onChange={(e) => {
-                                                                        const updated = [...offerProducts];
-                                                                        updated[index].laborWorkers = e.target.value === '' ? 0 : parseInt(e.target.value);
-                                                                        setOfferProducts(updated);
-                                                                    }}
-                                                                    min="0"
-                                                                    disabled={!product.included || product.locked}
-                                                                    placeholder="0"
-                                                                />
-                                                            </td>
-                                                            <td className="input-cell" style={{ background: 'rgba(0, 113, 227, 0.02)' }}>
-                                                                {/* Dani PO KOMADU, i dijelovi dana (0,1–0,9) — ne treba svaki proizvod cijeli dan. */}
-                                                                <DecimalInput
-                                                                    className="sheet-input text-center"
-                                                                    style={{ fontWeight: 600, fontSize: '13px', color: 'var(--text-primary)' }}
-                                                                    value={product.laborDays || 0}
-                                                                    onChange={(n) => {
-                                                                        const updated = [...offerProducts];
-                                                                        updated[index].laborDays = n;
-                                                                        setOfferProducts(updated);
-                                                                    }}
-                                                                    decimals={2}
-                                                                    title="Dana po komadu (npr. 0,5)"
-                                                                    disabled={!product.included || product.locked}
-                                                                />
-                                                            </td>
-                                                            <td className="input-cell" style={{ background: 'rgba(0, 113, 227, 0.02)' }}>
-                                                                <input
-                                                                    type="number"
-                                                                    className="sheet-input text-right"
-                                                                    style={{ fontWeight: 600, fontSize: '13px', color: 'var(--text-primary)' }}
-                                                                    value={product.laborDailyRate === 0 ? '' : (product.laborDailyRate || '')}
-                                                                    onChange={(e) => {
-                                                                        const updated = [...offerProducts];
-                                                                        updated[index].laborDailyRate = e.target.value === '' ? 0 : parseFloat(e.target.value);
-                                                                        setOfferProducts(updated);
-                                                                    }}
-                                                                    min="0" step="10"
-                                                                    disabled={!product.included || product.locked}
-                                                                    placeholder="0"
-                                                                />
-                                                            </td>
-                                                            <td className="btn-cell">
-                                                                <button
-                                                                    type="button"
-                                                                    className="sheet-btn"
-                                                                    onClick={() => openExtrasListOrAdd(index)}
-                                                                    disabled={!product.included || product.locked}
-                                                                >
-                                                                    {product.extras && product.extras.length > 0 ? (
-                                                                        <>
-                                                                            <span className="count-badge">{product.extras.length}</span>
-                                                                            <span className="val">{formatPrice(extrasTotal, offerCurrency)}</span>
-                                                                        </>
-                                                                    ) : (
-                                                                        <span className="empty-text">Dodaj</span>
-                                                                    )}
-                                                                </button>
-                                                            </td>
-                                                            <td className="input-cell with-suffix" style={{ background: 'rgba(0, 113, 227, 0.02)' }}>
-                                                                <div className="input-wrapper">
-                                                                    <input
-                                                                        type="number"
-                                                                        className="sheet-input text-right"
-                                                                        style={{ fontWeight: 600, fontSize: '13px', color: 'var(--text-primary)' }}
-                                                                        value={product.margin || ''}
-                                                                        onChange={(e) => updateProductMargin(index, parseFloat(e.target.value) || 0)}
-                                                                        min="0" step="10"
-                                                                        disabled={!product.included || product.locked}
-                                                                        placeholder="0"
-                                                                    />
-                                                                    <span className="suffix">KM</span>
-                                                                </div>
-                                                                {rabatEnabled && (product.discountPercent || 0) !== 0 && (
-                                                                    <div
-                                                                        className="margin-after-rabat"
-                                                                        style={{ color: effectiveMarginPerUnit(product) < 0 ? '#dc2626' : '#16a34a' }}
-                                                                        title="Marža/kom nakon rabata (rabat se odbija od marže)"
-                                                                    >
-                                                                        ↓ {formatPrice(effectiveMarginPerUnit(product), offerCurrency)}
-                                                                    </div>
-                                                                )}
-                                                            </td>
-                                                            <td className="readonly-cell unit-price">
-                                                                {formatPrice(unitPrice, offerCurrency)}
-                                                            </td>
-                                                            {rabatEnabled && (
-                                                                <td className="input-cell with-suffix" style={{ background: 'rgba(52, 199, 89, 0.05)' }}>
-                                                                    <div className="input-wrapper">
-                                                                        <input
-                                                                            type="number"
-                                                                            className="sheet-input text-right"
-                                                                            style={{ fontWeight: 600, fontSize: '13px', color: (product.discountPercent || 0) < 0 ? '#dc2626' : 'var(--text-primary)' }}
-                                                                            value={product.discountPercent === 0 ? '' : (product.discountPercent || '')}
-                                                                            onChange={(e) => updateProductDiscount(index, parseFloat(e.target.value) || 0)}
-                                                                            step="1"
-                                                                            disabled={!product.included || product.locked}
-                                                                            placeholder="0"
-                                                                            title="Popust (+) ili doplata (−) u %"
-                                                                        />
-                                                                        <span className="suffix">%</span>
-                                                                    </div>
-                                                                </td>
-                                                            )}
-                                                            {rabatEnabled && (
-                                                                <td className="readonly-cell unit-price" style={{ color: (product.discountPercent || 0) !== 0 ? '#16a34a' : undefined }}>
-                                                                    {formatPrice(netUnit, offerCurrency)}
-                                                                </td>
-                                                            )}
-                                                            <td className="readonly-cell unit-price">
-                                                                {formatPrice(calculateProductTotal(product), offerCurrency)}
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Right Column - Settings & Summary */}
+                        {/* ── STAVKE ── */}
                         {offerProducts.length > 0 && (
-                            <div className="offer-form-right">
-                                {/* Settings - Compact */}
-                                <div className="offer-settings-compact">
-                                    <h4>Postavke</h4>
+                            <section className="oe-items" aria-label="Stavke">
+                                <div className="oe-section-head">
+                                    <div className="oe-section-title">
+                                        <h3>Stavke</h3>
+                                        <span className="oe-muted">{economics.includedCount} od {offerProducts.length} uključeno · iznosi u KM, bez PDV-a</span>
+                                    </div>
+                                    <div className="oe-section-tools">
+                                        {isEditMode && (
+                                            <button type="button" className="oe-btn-quiet" onClick={refreshAllMaterialCosts} title="Osvježi cijene materijala otključanih proizvoda iz projekta">
+                                                <span className="material-icons-round" aria-hidden="true">refresh</span>
+                                                Osvježi materijal
+                                            </button>
+                                        )}
+                                        <label className="oe-switch" title="Uključi/isključi rabat (popust ili doplata) po stavci">
+                                            <span className="oe-switch-ctl">
+                                                <input type="checkbox" role="switch" checked={rabatEnabled} onChange={(e) => toggleRabat(e.target.checked)} />
+                                                <span className="oe-switch-track" aria-hidden="true" />
+                                            </span>
+                                            Rabat po stavci
+                                        </label>
+                                    </div>
+                                </div>
 
-                                    {/* Row 1: Transport + Vrijedi do */}
-                                    <div className="settings-row-2col">
-                                        <div className="setting-field">
-                                            <label>Transport (KM)</label>
+                                {rabatEnabled && (
+                                    <div className="oe-rabat">
+                                        <span className="oe-rabat-label">Isti rabat za sve uključene stavke</span>
+                                        <div className="oe-affix">
                                             <input
                                                 type="number"
-                                                value={transportCost}
-                                                onChange={(e) => setTransportCost(parseFloat(e.target.value) || 0)}
-                                                min="0"
+                                                className="oe-input oe-input-num"
+                                                value={bulkDiscount === 0 ? '' : bulkDiscount}
+                                                onChange={(e) => setBulkDiscount(parseFloat(e.target.value) || 0)}
+                                                placeholder="0"
+                                                step="1"
+                                                aria-label="Rabat za sve stavke u procentima"
                                             />
+                                            <span className="oe-affix-unit">%</span>
                                         </div>
-                                        <div className="setting-field">
-                                            <label>Vrijedi do</label>
-                                            <input
-                                                type="date"
-                                                value={validUntil}
-                                                onChange={(e) => setValidUntil(e.target.value)}
-                                            />
+                                        <button type="button" className="oe-btn-secondary" onClick={applyBulkDiscount}>Primijeni</button>
+                                        <label className="oe-check" title="Prikaži razradu rabata (Cijena → Rabat → Nova cijena) na štampanoj/PDF ponudi">
+                                            <span className="oe-check-ctl">
+                                                <input type="checkbox" checked={showItemDiscounts} onChange={(e) => setShowItemDiscounts(e.target.checked)} />
+                                            </span>
+                                            Prikaži razradu rabata na štampanoj ponudi
+                                        </label>
+                                    </div>
+                                )}
+
+                                <div className={`oe-table${rabatEnabled ? ' has-rabat' : ''}`} role="table" aria-label="Stavke ponude">
+                                    <div className="oe-tr oe-thead" role="row">
+                                        <span className="oe-c c-inc" role="columnheader"><span className="oe-sr">Uključeno</span></span>
+                                        <span className="oe-c c-name" role="columnheader">Proizvod</span>
+                                        <span className="oe-c c-mat num" role="columnheader">Materijal</span>
+                                        <span className="oe-c c-wrk mid" role="columnheader">Radnika</span>
+                                        <span className="oe-c c-day mid" role="columnheader" title="Dana po komadu">Dana</span>
+                                        <span className="oe-c c-rate num" role="columnheader">Dnevnica</span>
+                                        <span className="oe-c c-ext num" role="columnheader">Usluge</span>
+                                        <span className="oe-c c-mar num" role="columnheader">Marža</span>
+                                        {rabatEnabled && <span className="oe-c c-rab mid" role="columnheader" title="Popust (+) ili doplata (−) u %">Rabat %</span>}
+                                        <span className="oe-c c-unit num" role="columnheader">Cijena/kom</span>
+                                        <span className="oe-c c-tot num" role="columnheader">Ukupno</span>
+                                    </div>
+
+                                    {offerProducts.map((product, index) => {
+                                        const extrasTotal = (product.extras || []).reduce((sum, e) => sum + (e.total || 0), 0);
+                                        const extrasCount = (product.extras || []).length;
+                                        const dp = product.discountPercent || 0;
+                                        const editable = product.included && !product.locked;
+                                        const dims = product.Width && product.Height && product.Depth ? `${product.Width}×${product.Height}×${product.Depth} mm` : '';
+                                        const effMargin = effectiveMarginPerUnit(product);
+                                        return (
+                                            <div
+                                                key={product.Product_ID}
+                                                id={`offer-product-${product.Product_ID}`}
+                                                role="row"
+                                                className={`oe-tr${product.included ? '' : ' is-off'}${product.locked ? ' is-locked' : ''}`}
+                                            >
+                                                <span className="oe-c c-inc" role="cell">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="oe-checkbox"
+                                                        aria-label={`Uključi ${product.Product_Name}`}
+                                                        checked={product.included}
+                                                        onChange={(e) => toggleProductIncluded(index, e.target.checked)}
+                                                        disabled={product.locked}
+                                                    />
+                                                </span>
+                                                <span className="oe-c c-name" role="cell">
+                                                    <span className="oe-pname">
+                                                        {product.locked && (
+                                                            <span className="material-icons-round oe-lock" title="Stavka ima cijenu u poslanoj/prihvaćenoj ponudi — izmjena samo kroz Revidiraj">lock</span>
+                                                        )}
+                                                        <span className="oe-pname-text" title={product.Product_Name}>{product.Product_Name}</span>
+                                                        {onNavigateToProject && selectedProjectId && (
+                                                            <button
+                                                                type="button"
+                                                                className="oe-icon-btn"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    handleNavigateToProjectFromOffer(selectedProjectId, product.Product_ID, currentOffer?.Offer_ID);
+                                                                }}
+                                                                title="Otvori u projektu"
+                                                                aria-label="Otvori u projektu"
+                                                            >
+                                                                <span className="material-icons-round">open_in_new</span>
+                                                            </button>
+                                                        )}
+                                                    </span>
+                                                    <span className="oe-pmeta">{[dims, `${product.Quantity} kom`].filter(Boolean).join(' · ')}</span>
+                                                </span>
+                                                <span className="oe-c c-mat num" role="cell" data-label="Materijal">
+                                                    <span className="oe-val-wrap">
+                                                        {isEditMode && !product.locked && (
+                                                            <button type="button" className="oe-icon-btn oe-refresh" onClick={(e) => { e.stopPropagation(); refreshMaterialCost(index); }} title="Osvježi cijenu iz projekta" aria-label="Osvježi cijenu materijala">
+                                                                <span className="material-icons-round">refresh</span>
+                                                            </button>
+                                                        )}
+                                                        <span className="oe-val">{formatAmount(product.Material_Cost)}</span>
+                                                    </span>
+                                                </span>
+                                                <span className="oe-c c-wrk mid" role="cell" data-label="Radnika">
+                                                    <DecimalInput className="oe-num" value={product.laborWorkers || 0} decimals={0} onChange={(n) => patchProduct(index, { laborWorkers: n })} disabled={!editable} title="Broj radnika" />
+                                                </span>
+                                                <span className="oe-c c-day mid" role="cell" data-label="Dana">
+                                                    {/* Dani PO KOMADU, i dijelovi dana (0,1–0,9) — ne treba svaki proizvod cijeli dan. */}
+                                                    <DecimalInput className="oe-num" value={product.laborDays || 0} decimals={2} onChange={(n) => patchProduct(index, { laborDays: n })} disabled={!editable} title="Dana po komadu (npr. 0,5)" />
+                                                </span>
+                                                <span className="oe-c c-rate num" role="cell" data-label="Dnevnica">
+                                                    <DecimalInput className="oe-num" value={product.laborDailyRate || 0} decimals={2} onChange={(n) => patchProduct(index, { laborDailyRate: n })} disabled={!editable} title="Dnevnica po radniku (KM)" />
+                                                </span>
+                                                <span className="oe-c c-ext num" role="cell" data-label="Usluge">
+                                                    <button
+                                                        type="button"
+                                                        className={`oe-extras${extrasCount ? ' has' : ''}`}
+                                                        onClick={() => openExtrasListOrAdd(index)}
+                                                        disabled={!editable}
+                                                        title={extrasCount ? `${extrasCount} ${extrasCount === 1 ? 'usluga' : 'usluge'}` : 'Dodaj uslugu'}
+                                                    >
+                                                        {extrasCount ? (
+                                                            <>
+                                                                <span className="oe-extras-n">{extrasCount}</span>
+                                                                <span className="oe-val">{formatAmount(extrasTotal)}</span>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <span className="material-icons-round" aria-hidden="true">add</span>
+                                                                Dodaj
+                                                            </>
+                                                        )}
+                                                    </button>
+                                                </span>
+                                                <span className="oe-c c-mar num" role="cell" data-label="Marža">
+                                                    <DecimalInput className="oe-num" value={product.margin || 0} decimals={2} onChange={(n) => updateProductMargin(index, n)} disabled={!editable} title="Marža po komadu (KM)" />
+                                                    {rabatEnabled && dp !== 0 && (
+                                                        <span className={`oe-sub ${effMargin < 0 ? 'is-neg' : 'is-pos'}`} title="Marža/kom nakon rabata (rabat se odbija od marže)">
+                                                            nakon rabata {formatAmount(effMargin)}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                {rabatEnabled && (
+                                                    <span className="oe-c c-rab mid" role="cell" data-label="Rabat %">
+                                                        <input
+                                                            type="number"
+                                                            className={`oe-num${dp < 0 ? ' is-neg' : ''}`}
+                                                            value={dp === 0 ? '' : dp}
+                                                            onChange={(e) => updateProductDiscount(index, parseFloat(e.target.value) || 0)}
+                                                            step="1"
+                                                            disabled={!editable}
+                                                            placeholder="0"
+                                                            title="Popust (+) ili doplata (−) u %"
+                                                        />
+                                                    </span>
+                                                )}
+                                                <span className="oe-c c-unit num" role="cell" data-label="Cijena/kom">
+                                                    <span className="oe-val">{formatAmount(netUnitPrice(product))}</span>
+                                                    {rabatEnabled && dp !== 0 && <span className="oe-sub oe-strike" title="Cijena prije rabata">{formatAmount(baseUnitPrice(product))}</span>}
+                                                </span>
+                                                <span className="oe-c c-tot num" role="cell" data-label="Ukupno">
+                                                    <span className="oe-val oe-strong">{formatAmount(calculateProductTotal(product))}</span>
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </section>
+                        )}
+
+                        {/* ── USLOVI + OBRAČUN ── */}
+                        {offerProducts.length > 0 && (
+                            <section className="oe-bottom" aria-label="Uslovi i obračun">
+                                <div className="oe-panel">
+                                    <h3 className="oe-panel-title">Uslovi ponude</h3>
+                                    <div className="oe-terms-grid">
+                                        <label className="oe-field">
+                                            <span className="oe-label">Vrijedi do</span>
+                                            <input type="date" className="oe-input" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
+                                        </label>
+                                        <label className="oe-field">
+                                            <span className="oe-label">Transport (KM)</span>
+                                            <DecimalInput className="oe-input oe-input-num" value={transportCost} decimals={2} onChange={setTransportCost} />
+                                        </label>
+                                        <div className="oe-field">
+                                            <span className="oe-label">Valuta na ponudi</span>
+                                            <div className="oe-seg" role="group" aria-label="Valuta">
+                                                <button type="button" aria-pressed={offerCurrency === 'KM'} onClick={() => setOfferCurrency('KM')}>KM</button>
+                                                <button type="button" aria-pressed={offerCurrency === 'EUR'} onClick={() => setOfferCurrency('EUR')}>EUR</button>
+                                            </div>
+                                        </div>
+                                        <div className="oe-field">
+                                            <span className="oe-label">Jezik ponude</span>
+                                            <div className="oe-seg" role="group" aria-label="Jezik">
+                                                <button type="button" aria-pressed={offerLanguage === 'bs'} onClick={() => setOfferLanguage('bs')}>Bosanski</button>
+                                                <button type="button" aria-pressed={offerLanguage === 'en'} onClick={() => setOfferLanguage('en')}>Engleski</button>
+                                            </div>
                                         </div>
                                     </div>
 
-                                    {/* Row 2: Checkboxes inline */}
-                                    <div className="settings-checkboxes">
-                                        <label className="setting-checkbox">
-                                            <input
-                                                type="checkbox"
-                                                checked={onsiteAssembly}
-                                                onChange={(e) => {
-                                                    setOnsiteAssembly(e.target.checked);
-                                                    if (!e.target.checked) setOnsiteDiscount(0);
-                                                }}
-                                            />
-                                            <span>Sklapanje kod klijenta</span>
-                                            {onsiteAssembly && (
-                                                <input
-                                                    type="number"
-                                                    value={onsiteDiscount}
-                                                    onChange={(e) => setOnsiteDiscount(parseFloat(e.target.value) || 0)}
-                                                    min="0"
-                                                    placeholder="Popust"
-                                                    className="inline-discount"
-                                                />
-                                            )}
-                                        </label>
-
-                                        <label className="setting-checkbox">
-                                            <input
-                                                type="checkbox"
-                                                checked={includePDV}
-                                                onChange={(e) => setIncludePDV(e.target.checked)}
-                                            />
-                                            <span>PDV</span>
-                                            {includePDV && (
-                                                <div className="inline-pdv">
+                                    <div className="oe-toggles">
+                                        <div className="oe-toggle-row">
+                                            <label className="oe-switch">
+                                                <span className="oe-switch-ctl">
                                                     <input
-                                                        type="number"
-                                                        value={pdvRate}
-                                                        onChange={(e) => setPdvRate(parseFloat(e.target.value) || 0)}
-                                                        min="0"
-                                                        max="100"
+                                                        type="checkbox"
+                                                        role="switch"
+                                                        checked={onsiteAssembly}
+                                                        onChange={(e) => {
+                                                            setOnsiteAssembly(e.target.checked);
+                                                            if (!e.target.checked) setOnsiteDiscount(0);
+                                                        }}
                                                     />
-                                                    <span>%</span>
+                                                    <span className="oe-switch-track" aria-hidden="true" />
+                                                </span>
+                                                Sklapanje kod klijenta
+                                            </label>
+                                            {onsiteAssembly && (
+                                                <div className="oe-affix">
+                                                    <span className="oe-affix-unit">popust</span>
+                                                    <DecimalInput className="oe-input oe-input-num" value={onsiteDiscount} decimals={2} onChange={setOnsiteDiscount} title="Popust za sklapanje kod klijenta (KM)" />
+                                                    <span className="oe-affix-unit">KM</span>
                                                 </div>
                                             )}
-                                        </label>
+                                        </div>
+                                        <div className="oe-toggle-row">
+                                            <label className="oe-switch">
+                                                <span className="oe-switch-ctl">
+                                                    <input type="checkbox" role="switch" checked={includePDV} onChange={(e) => setIncludePDV(e.target.checked)} />
+                                                    <span className="oe-switch-track" aria-hidden="true" />
+                                                </span>
+                                                PDV
+                                            </label>
+                                            {includePDV && (
+                                                <div className="oe-affix">
+                                                    <DecimalInput className="oe-input oe-input-num" value={pdvRate} decimals={2} onChange={setPdvRate} title="Stopa PDV-a" />
+                                                    <span className="oe-affix-unit">%</span>
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
 
-                                    {/* Row 3: Notes */}
-                                    <div className="setting-notes">
-                                        <label>Napomene</label>
+                                    <label className="oe-field">
+                                        <span className="oe-label">Napomene na ponudi</span>
                                         <textarea
+                                            className="oe-input oe-textarea"
                                             value={notes}
                                             onChange={(e) => setNotes(e.target.value)}
                                             rows={4}
-                                            placeholder="Dodatne napomene za ponudu..."
+                                            placeholder="Plaćanje, rok isporuke, garancija…"
                                         />
-                                    </div>
+                                    </label>
                                 </div>
 
-                                {/* Summary */}
-                                <div className="offer-summary" style={{ width: '280px', flexShrink: 0 }}>
-                                    <div className="offer-summary-rows">
+                                <div className="oe-panel oe-summary">
+                                    <h3 className="oe-panel-title">Obračun</h3>
+                                    <dl className="oe-sum">
                                         {rabatEnabled && Math.abs(totals.itemDiscount) >= 0.01 ? (
                                             <>
-                                                <div className="offer-summary-row">
-                                                    <span className="label">Proizvodi (bruto)</span>
-                                                    <span className="value">{formatPrice(totals.grossSubtotal, offerCurrency)}</span>
-                                                </div>
-                                                <div className="offer-summary-row discount">
-                                                    <span className="label">{totals.itemDiscount >= 0 ? 'Rabat (stavke)' : 'Doplata (stavke)'}</span>
-                                                    <span className="value">{totals.itemDiscount >= 0 ? '-' : '+'}{formatPrice(Math.abs(totals.itemDiscount), offerCurrency)}</span>
+                                                <div><dt>Proizvodi (prije rabata)</dt><dd>{formatPrice(totals.grossSubtotal, offerCurrency)}</dd></div>
+                                                <div className="is-pos">
+                                                    <dt>{totals.itemDiscount >= 0 ? 'Rabat na stavke' : 'Doplata na stavke'}</dt>
+                                                    <dd>{totals.itemDiscount >= 0 ? '−' : '+'}{formatPrice(Math.abs(totals.itemDiscount), offerCurrency)}</dd>
                                                 </div>
                                             </>
                                         ) : (
-                                            <div className="offer-summary-row">
-                                                <span className="label">Proizvodi</span>
-                                                <span className="value">{formatPrice(totals.subtotal, offerCurrency)}</span>
-                                            </div>
+                                            <div><dt>Proizvodi</dt><dd>{formatPrice(totals.subtotal, offerCurrency)}</dd></div>
                                         )}
-                                        {totals.transport > 0 && (
-                                            <div className="offer-summary-row">
-                                                <span className="label">Transport</span>
-                                                <span className="value">{formatPrice(totals.transport, offerCurrency)}</span>
-                                            </div>
-                                        )}
-                                        {totals.discount > 0 && (
-                                            <div className="offer-summary-row discount">
-                                                <span className="label">Popust</span>
-                                                <span className="value">-{formatPrice(totals.discount, offerCurrency)}</span>
-                                            </div>
-                                        )}
-                                        {includePDV && totals.pdvAmount > 0 && (
-                                            <div className="offer-summary-row pdv">
-                                                <span className="label">PDV ({pdvRate}%)</span>
-                                                <span className="value">{formatPrice(totals.pdvAmount, offerCurrency)}</span>
-                                            </div>
-                                        )}
-                                        <div className="offer-summary-divider" />
-                                        <div className="offer-summary-row total">
-                                            <span className="label">UKUPNO</span>
-                                            <span className="value">{formatPrice(totals.total, offerCurrency)}</span>
+                                        {totals.transport > 0 && <div><dt>Transport</dt><dd>+{formatPrice(totals.transport, offerCurrency)}</dd></div>}
+                                        {totals.discount > 0 && <div className="is-pos"><dt>Popust (sklapanje kod klijenta)</dt><dd>−{formatPrice(totals.discount, offerCurrency)}</dd></div>}
+                                        {includePDV && <div><dt>PDV {pdvRate.toLocaleString('hr-HR')} %</dt><dd>+{formatPrice(totals.pdvAmount, offerCurrency)}</dd></div>}
+                                        <div className="oe-sum-total"><dt>Ukupno</dt><dd>{formatPrice(totals.total, offerCurrency)}</dd></div>
+                                    </dl>
+
+                                    {/* Ekonomija ponude — interni pogled (ne štampa se): od čega se sastoji prodajna vrijednost. */}
+                                    <div className="oe-econ">
+                                        <div className="oe-econ-head">
+                                            <span>Ekonomija</span>
+                                            <span className="oe-muted">interno, ne štampa se</span>
                                         </div>
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '6px', marginTop: '10px' }}>
-                                        <button
-                                            type="button"
-                                            className={`eur-toggle-btn ${offerCurrency === 'EUR' ? 'active' : ''}`}
-                                            onClick={() => setOfferCurrency(offerCurrency === 'EUR' ? 'KM' : 'EUR')}
-                                            style={{ flex: 1 }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: '14px' }}>euro</span>
-                                            {offerCurrency === 'EUR' ? 'EUR' : 'KM'}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={`eur-toggle-btn ${offerLanguage === 'en' ? 'active' : ''}`}
-                                            onClick={() => setOfferLanguage(offerLanguage === 'en' ? 'bs' : 'en')}
-                                            style={{ flex: 1 }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: '14px' }}>translate</span>
-                                            {offerLanguage === 'en' ? 'EN' : 'BS'}
-                                        </button>
+                                        {(() => {
+                                            const parts = [
+                                                { key: 'mat', label: 'Materijal', value: economics.material, note: '' },
+                                                { key: 'lab', label: 'Rad', value: economics.labor, note: economics.work.days > 0 ? `${formatDays(economics.work.days)} ${economics.work.days === 1 ? 'dan' : 'dana'} · ${formatDays(economics.work.workerDays)} radnik-dana` : '' },
+                                                { key: 'ext', label: 'Usluge', value: economics.services, note: '' },
+                                                { key: 'pro', label: 'Profit', value: economics.profit, note: totals.subtotal > 0 ? `${Math.round(economics.profit / totals.subtotal * 100)} % prodajne` : '' },
+                                            ];
+                                            const barTotal = parts.reduce((s, p) => s + Math.max(0, p.value), 0);
+                                            return (
+                                                <>
+                                                    {barTotal > 0 && (
+                                                        <div className="oe-econ-bar" aria-hidden="true">
+                                                            {parts.filter(p => p.value > 0).map(p => (
+                                                                <span key={p.key} className={`oe-econ-seg sw-${p.key}`} style={{ width: `${(p.value / barTotal) * 100}%` }} />
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                    <dl className="oe-sum oe-econ-list">
+                                                        {parts.map(p => (
+                                                            <div key={p.key} className={p.key === 'pro' ? `oe-econ-profit${p.value < 0 ? ' is-neg' : ''}` : undefined}>
+                                                                <dt>
+                                                                    <i className={`oe-swatch sw-${p.key}`} aria-hidden="true" />
+                                                                    {p.label}
+                                                                    {p.note && <span className="oe-dt-note">{p.note}</span>}
+                                                                </dt>
+                                                                <dd>{formatPrice(p.value, offerCurrency)}</dd>
+                                                            </div>
+                                                        ))}
+                                                    </dl>
+                                                </>
+                                            );
+                                        })()}
                                     </div>
                                 </div>
-                            </div>
+                            </section>
                         )}
                     </div>
                 )}

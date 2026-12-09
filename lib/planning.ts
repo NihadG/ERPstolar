@@ -359,9 +359,12 @@ export function itemPlannedDays(item: { Planned_Labor_Days?: number; Quantity?: 
     return d > 0 ? d * (item.Quantity || 1) : 0;
 }
 
-/** „12,5" — dani s najviše jednom decimalom, bez suvišne nule. */
+/**
+ * „12,5" — dani s najviše jednom decimalom, bez suvišne nule.
+ * hr-HR, ne bs-BA: Chrome nema podatke za bosanski pa bi pao na en-US („12.5").
+ */
 export function formatDays(n: number): string {
-    return r1(n).toLocaleString('bs-BA', { maximumFractionDigits: 1 });
+    return r1(n).toLocaleString('hr-HR', { maximumFractionDigits: 1 });
 }
 
 // ════════════════════════════════════════════════════════════════════
